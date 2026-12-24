@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -46,5 +46,69 @@ test('readiness reports PowerShell BOM errors instead of timing out; ready and t
     await assert.rejects(restart.waitForWorkerReady(directory, 100), /准备超时/)
   } finally {
     await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('restart diagnostics distinguish armed, failed, started and stale runs without exposing worker output', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'toolbox-status-test-'))
+  const marker = join(root, 'latest')
+  const time = Date.now()
+  const name = `${time}-${'a'.repeat(32)}`
+  const dir = join(root, name)
+  const result = join(dir, 'result.json')
+  try {
+    await writeFile(marker, '../untrusted')
+    assert.deepEqual(await restart.getRestartStatus(root), { state: 'unknown' })
+    await mkdir(dir)
+    await writeFile(marker, name)
+    assert.deepEqual(await restart.getRestartStatus(root), { state: 'unknown' })
+    await writeFile(join(dir, 'arm'), 'restart')
+    await writeFile(result, '{')
+    assert.deepEqual(await restart.getRestartStatus(root), { state: 'pending', restartId: name, time })
+    await writeFile(result, '\uFEFF' + JSON.stringify({ pass: false, error: 'private path' }))
+    assert.deepEqual(await restart.getRestartStatus(root), { state: 'failed', restartId: name, time })
+    await writeFile(result, JSON.stringify({ pass: true, newPid: 42 }))
+    assert.deepEqual(await restart.getRestartStatus(root), { state: 'started', restartId: name, time })
+    const stale = `${time - 130000}-${'b'.repeat(32)}`
+    await mkdir(join(root, stale))
+    await writeFile(join(root, stale, 'arm'), 'restart')
+    await writeFile(marker, stale)
+    assert.deepEqual(await restart.getRestartStatus(root), { state: 'unknown' })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('simultaneous requests serialize, profiles and individual results stay isolated', async () => {
+  const temp = await mkdtemp(join(tmpdir(), 'toolbox-isolation-'))
+  const a = restart.restartRoot('a', temp), b = restart.restartRoot('b', temp)
+  assert.equal(a, restart.restartRoot('a', temp))
+  assert.notEqual(a, b)
+  let calls = 0
+  const start = async ({ runDirectory }) => {
+    calls++
+    await mkdir(runDirectory, { recursive: true })
+    await writeFile(join(runDirectory, 'arm'), 'restart')
+    return { ok: true, runDirectory }
+  }
+  try {
+    const [first, duplicate, other] = await Promise.all([
+      restart.requestRestart(a, false, start), restart.requestRestart(a, true, start), restart.requestRestart(b, false, start),
+    ])
+    assert.equal(duplicate.busy, true)
+    assert.notEqual(first.restartId, other.restartId)
+    assert.equal((await restart.requestRestart(a, true, start)).busy, true)
+    assert.equal(calls, 2)
+    assert.equal((await restart.getRestartStatus(a, other.restartId)).state, 'unknown')
+    await writeFile(join(a, first.restartId, 'result.json'), JSON.stringify({ pass: false }))
+    await writeFile(join(b, other.restartId, 'result.json'), JSON.stringify({ pass: true, newPid: 42 }))
+    assert.equal((await restart.getRestartStatus(a)).state, 'failed')
+    assert.equal((await restart.getRestartStatus(b)).state, 'started')
+    const next = await restart.requestRestart(a, false, start)
+    assert.equal((await restart.getRestartStatus(a)).restartId, next.restartId)
+    assert.equal((await restart.getRestartStatus(a, first.restartId)).state, 'failed')
+    assert.equal((await restart.getRestartStatus(a, '../latest')).state, 'unknown')
+  } finally {
+    await rm(temp, { recursive: true, force: true })
   }
 })

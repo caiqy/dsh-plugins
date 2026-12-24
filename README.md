@@ -70,7 +70,7 @@ pnpm test             # 全部冒烟测试（node --test，无框架）
 
 ## DSH 工具箱
 
-[DSH 工具箱](packages/dsh-plugin-toolbox/README.md)（`@caiqy/dsh-plugin-toolbox`）在设置中增加独立菜单，每项功能单独开关并自动保存。提供 Windows Desktop 的 VS Code 打开目录修复与 DSH Desktop 优雅重启（带超时兜底及静默辅助程序），通过 npm 的 `dsh` 标签发行。
+[DSH 工具箱](packages/dsh-plugin-toolbox/README.md)（`@caiqy/dsh-plugin-toolbox`）在设置中增加独立菜单，0.4.0 面向 DSH `^0.3.0-rc.5`，提供 PTC 工具描述精简、参数防复读和 Windows Desktop 重启。设置自动保存。
 
 ```sh
 pnpm --filter @caiqy/dsh-plugin-toolbox typecheck

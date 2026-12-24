@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto'
 import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, promises as fs } from 'node:fs'
 import os from 'node:os'
@@ -68,6 +69,66 @@ export function getDesktopProcessInfo(targetPid: number = process.ppid): Desktop
   return info
 }
 
+const latest = 'latest'
+const lifetime = 120_000
+const busy = new Set<string>()
+const accepted = new Map<string, { restartId: string; until: number }>()
+type RestartStatus = { state: 'unknown' | 'pending' | 'started' | 'failed'; restartId?: string; time?: number }
+
+/** Keep profile paths out of the worker command line. Unscoped hosts get a private namespace. */
+export function restartRoot(profileDir?: string, temp = os.tmpdir()): string {
+  const scope = profileDir ? createHash('sha256').update(path.resolve(profileDir)).digest('hex').slice(0, 32) : randomUUID()
+  return path.join(temp, `dsh-toolbox-${scope}`)
+}
+
+/** An explicit id never falls back to a newer run, even if its files disappeared. */
+export async function getRestartStatus(root: string, id?: string): Promise<RestartStatus> {
+  try {
+    const restartId = id ?? await fs.readFile(path.join(root, latest), 'utf8')
+    const match = /^(\d{13})-[a-f0-9]{32}$/.exec(restartId)
+    if (!match) return { state: 'unknown' }
+    const dir = path.join(root, restartId)
+    const time = Number(match[1])
+    if (!(await fs.stat(path.join(dir, 'arm'))).isFile()) return { state: 'unknown' }
+    try {
+      const raw = await fs.readFile(path.join(dir, 'result.json'), 'utf8')
+      const result = JSON.parse(raw.replace(/^\uFEFF/, ''))
+      if (result?.pass === false) return { state: 'failed', restartId, time }
+      if (result?.pass === true && Number.isSafeInteger(result.newPid) && result.newPid > 0) {
+        return { state: 'started', restartId, time }
+      }
+    } catch { /* PowerShell may still be writing its result. */ }
+    if (Date.now() - time < lifetime) return { state: 'pending', restartId, time }
+  } catch { /* Temporary files can disappear independently of the host. */ }
+  return { state: 'unknown' }
+}
+
+/** Serialize the handshake and keep blocking duplicates until worker settlement or timeout. */
+export async function requestRestart(root: string, allowForce: boolean, start = initiateRestart) {
+  const duplicate = { ok: false, busy: true, error: '已有重启请求正在处理中' } as const
+  if (busy.has(root)) return duplicate
+  busy.add(root)
+  try {
+    const previous = accepted.get(root)
+    const status = await getRestartStatus(root, previous?.restartId)
+    if (status.state === 'pending' || (previous && status.state === 'unknown' && Date.now() < previous.until)) return duplicate
+    accepted.delete(root)
+    const restartId = `${Date.now()}-${randomUUID().replaceAll('-', '')}`
+    const runDirectory = path.join(root, restartId)
+    const { ok, message, error } = await start({ allowForce, runDirectory })
+    if (!ok) return { ok, error }
+    accepted.set(root, { restartId, until: Date.now() + lifetime })
+    try {
+      const marker = path.join(runDirectory, 'latest')
+      await fs.writeFile(marker, restartId)
+      await fs.rename(marker, path.join(root, latest))
+    } catch { /* The worker is armed. Exact-id polling still works without the latest marker. */ }
+    return { ok, message, restartId }
+  } finally {
+    busy.delete(root)
+  }
+}
+
 /** Read the PowerShell handshake, including its UTF-8 BOM failure report. */
 export async function waitForWorkerReady(runDir: string, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs
@@ -113,7 +174,7 @@ export async function initiateRestart(options: RestartOptions = {}): Promise<Res
     return { ok: false, error: `未找到重启辅助脚本: ${workerScript}` }
   }
 
-  const runDir = options.runDirectory ?? path.join(os.tmpdir(), `dsh-restart-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+  const runDir = options.runDirectory ?? path.join(os.tmpdir(), `dsh-restart-${randomUUID()}`)
   await fs.mkdir(runDir, { recursive: true })
 
   const launchCommand = `

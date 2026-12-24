@@ -1,21 +1,20 @@
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { installVsCodeLaunchFix } from './launch.js'
-import { initiateRestart } from './restart.js'
-import { installReasoningEffortFix } from './reasoning.js'
+import { requestRestart, restartRoot, getRestartStatus } from './restart.js'
+import { installPtc, loopIdentity, type GuardMode } from './ptc-stream.js'
 
 export const name = 'toolbox'
 
 export const Config: z<
-  { fixVsCodeLaunch?: boolean; allowForceRestart?: boolean; fixReasoningEffort?: boolean },
-  { fixVsCodeLaunch: Volatile<boolean>; allowForceRestart: Volatile<boolean>; fixReasoningEffort: Volatile<boolean> }
+  { ptcGuard?: GuardMode; ptcPrompt?: boolean; allowForceRestart?: boolean },
+  { ptcGuard: Volatile<GuardMode>; ptcPrompt: Volatile<boolean>; allowForceRestart: Volatile<boolean> }
 > = z.object({
-  fixVsCodeLaunch: z.boolean().default(true).volatile(),
+  // Old trial profiles may still store observe. Like off, it never wraps a stream.
+  ptcGuard: z.union([z.const('off'), z.const('observe'), z.const('stop'), z.const('retry')]).default('off').volatile(),
+  ptcPrompt: z.boolean().default(false).volatile(),
   allowForceRestart: z.boolean().default(false).volatile(),
-  fixReasoningEffort: z.boolean().default(false).volatile(),
 })
 
-export { installVsCodeLaunchFix } from './launch.js'
 export { initiateRestart, getDesktopProcessInfo } from './restart.js'
 
 interface ConnectionService {
@@ -23,7 +22,7 @@ interface ConnectionService {
     register: (route: {
       path: string
       methods: string[]
-      requestBody: string
+      requestBody: 'buffered'
       fetch: (request: Request) => Promise<Response>
     }) => () => void
   }
@@ -31,33 +30,37 @@ interface ConnectionService {
 
 /** Host settings update the stable reference without restarting this fiber. */
 export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
-  ctx.effect(() => installReasoningEffortFix(() => config.fixReasoningEffort.get(), value => {
-    ctx.logger.info(`toolbox reasoning: ${value.protocol} ${value.action} (${value.reason})`)
-  }), 'toolbox: reasoning effort compatibility')
-  if (process.platform === 'win32') {
-    ctx.effect(() => installVsCodeLaunchFix(() => config.fixVsCodeLaunch.get()), 'toolbox: VS Code launch environment')
-  }
+  const profile = ctx.get('profileContext') as { dir: string; installAnchor: string } | undefined
+  const root = restartRoot(profile?.dir)
+  installPtc(ctx, () => config.ptcGuard.get(), () => config.ptcPrompt.get(), loopIdentity(profile?.installAnchor))
 
   // Register the restart API endpoint once the connection service becomes available
   ctx.inject?.(['connection'], (connCtx: Context) => {
     const connection = (connCtx as any).connection as ConnectionService | undefined
     if (connection?.fetch?.register) {
+      connCtx.effect(() => connection.fetch!.register({
+        path: '/api/toolbox/restart/status',
+        methods: ['GET'],
+        requestBody: 'buffered',
+        async fetch(request) {
+          const id = new URL(request.url).searchParams.get('restartId')
+          if (!id) return Response.json({ ok: false }, { status: 400 })
+          const restart = await getRestartStatus(root, id)
+          return Response.json({ restart }, { headers: { 'cache-control': 'no-store' } })
+        },
+      }), 'toolbox: restart result')
       connCtx.effect(() => {
         return connection.fetch!.register({
           path: '/api/toolbox/restart',
           methods: ['POST'],
           requestBody: 'buffered',
           async fetch(request: Request): Promise<Response> {
-            let allowForce = config.allowForceRestart.get()
-            try {
-              const body = (await request.json()) as { allowForce?: boolean }
-              if (typeof body?.allowForce === 'boolean') {
-                allowForce = body.allowForce
-              }
-            } catch {}
-
-            const result = await initiateRestart({ allowForce })
-            return Response.json(result)
+            // A request can opt out, never override the saved safety setting.
+            const body = await request.json().catch(() => null)
+            if (typeof body?.allowForce !== 'boolean') return Response.json({ ok: false }, { status: 400 })
+            const allowForce = config.allowForceRestart.get() && body?.allowForce === true
+            const result = await requestRestart(root, allowForce)
+            return Response.json(result, { status: 'busy' in result ? 409 : 200 })
           },
         })
       }, 'toolbox: restart API endpoint')

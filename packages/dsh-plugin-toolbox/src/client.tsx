@@ -1,22 +1,24 @@
-import { useState } from 'react'
+import type { GuardMode } from './ptc-stream.js'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { Switch, Button, MenuItemButton, Modal, IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Switch, Button, MenuItemButton, Modal, Tooltip, IconQuestionOutlineRegular, IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { zh, en } from './labels.js'
 
 export const inject = ['slots', 'configForms', 'locale']
 
 interface ToolboxConfig {
-  fixVsCodeLaunch: boolean
+  ptcGuard: GuardMode
+  ptcPrompt: boolean
   allowForceRestart: boolean
-  fixReasoningEffort: boolean
 }
 
 interface RestartResponse {
+  restartId?: string
   ok: boolean
   message?: string
   error?: string
@@ -32,6 +34,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 }
 
 interface RestartState {
+  restartId?: string
   open: boolean
   busy: boolean
   message: string | null
@@ -40,127 +43,113 @@ interface RestartState {
 
 interface ToolboxFace {
   hooks: { toolbox: ConfigForm<ToolboxConfig>; restart: SnapshotStore<RestartState> }
-  setEnabled(key: keyof ToolboxConfig, enabled: boolean): Promise<boolean>
+  setSetting<K extends keyof ToolboxConfig>(key: K, value: ToolboxConfig[K]): Promise<boolean>
   requestRestart(): void
   closeRestart(): void
   confirmRestart(): Promise<void>
+  stopChecking(restartId: string): void
+  observeRestart(result: RestartResult): void
 }
 
 type PageProps = PropsRuntime<'settings.section'> & PropsLocale<'dsh-toolbox'> & InjectFace<ToolboxFace>
 
-function ToolboxPage({ useToolbox, useRestart, setEnabled, requestRestart, t }: PageProps) {
+interface RestartResult { state: 'unknown' | 'started' | 'pending' | 'failed'; restartId?: string }
+
+function SettingRow({ label, hint, help, children }: { label: string; hint: string; help: string; children: ReactNode }) {
+  return (
+    <div className="toolbox-row">
+      <div className="toolbox-label">
+        {label}
+        <Tooltip label={hint} side="bottom" maxWidth={280} portal openOnClick>
+          <Button variant="ghost" size="sm" aria-label={label + ' · ' + help} style={{ width: 28, padding: 0, color: 'var(--dsw-alias-label-secondary)' }}>
+            <IconQuestionOutlineRegular size={16} aria-hidden="true" />
+          </Button>
+        </Tooltip>
+      </div>
+      {children}
+    </div>
+  )
+}
+
+function ToolboxPage({ useToolbox, useRestart, setSetting, requestRestart, t }: PageProps) {
   const host = useToolbox(value => value)
   const restarting = useRestart(value => value.busy)
-  const [savingKey, setSavingKey] = useState<keyof ToolboxConfig | null>(null)
-  const [feedback, setFeedback] = useState<'failed' | 'saved'>()
-
+  const [feedback, setFeedback] = useState<'saving' | 'failed'>()
   const available = host.status === 'ready' && host.value !== undefined
-  const writable = available && host.writable
-
-  const change = async (key: keyof ToolboxConfig, enabled: boolean) => {
-    if (!writable || savingKey !== null) return
-    setSavingKey(key)
-    setFeedback(undefined)
+  const saving = feedback === 'saving'
+  const disabled = !available || !host.writable || saving || restarting
+  const selected = host.value?.ptcGuard
+  const mode = selected === 'retry' || selected === 'stop' ? selected : 'off'
+  const change = async <K extends keyof ToolboxConfig>(key: K, value: ToolboxConfig[K]) => {
+    if (disabled) return
+    setFeedback('saving')
     try {
-      setFeedback((await setEnabled(key, enabled)) ? 'saved' : 'failed')
+      setFeedback(await setSetting(key, value) ? undefined : 'failed')
     } catch {
       setFeedback('failed')
-    } finally {
-      setSavingKey(null)
     }
   }
 
   return (
-    <section aria-labelledby="dsh-toolbox-title" aria-busy={savingKey !== null || restarting} style={{ display: 'grid', gap: 24 }}>
-      <header>
-        <h2 id="dsh-toolbox-title" style={{ margin: '0 0 8px', fontSize: 'var(--dsw-font-size-lg, 18px)' }}>
-          {t('title')}
-        </h2>
-        <p style={{ margin: 0, color: 'var(--dsw-alias-label-secondary)' }}>{t('description')}</p>
-      </header>
-
+    <section className="dsh-toolbox" aria-labelledby="dsh-toolbox-title" aria-busy={saving || restarting}>
+      <style>{`
+        .dsh-toolbox { font-size: 14px; line-height: 1.5; color: var(--dsw-alias-label-primary); }
+        .dsh-toolbox h2 { font-size: 18px; font-weight: 600; margin: 0 0 22px; }
+        .dsh-toolbox h3, .dsh-toolbox p { font-size: 13px; color: var(--dsw-alias-label-secondary); margin: 0 0 6px; }
+        .dsh-toolbox h3 { font-weight: 500; }
+        .dsh-toolbox section + section { border-top: 1px solid var(--dsw-alias-border-l1); margin-top: 14px; padding-top: 20px; }
+        .dsh-toolbox .toolbox-row { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; padding: 9px 0; }
+        .dsh-toolbox .toolbox-label { display: inline-flex; align-items: center; min-height: 30px; }
+        .dsh-toolbox .toolbox-modes { display: inline-flex; padding: 3px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-interactive-bg-hover); }
+        .dsh-toolbox .toolbox-modes label { position: relative; flex: 1 0 auto; }
+        .dsh-toolbox .toolbox-modes input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+        .dsh-toolbox .toolbox-modes span { display: block; text-align: center; font-size: 13px; line-height: 28px; min-width: 3em; padding: 0 10px; border-radius: var(--dsw-radius-sm); color: var(--dsw-alias-label-secondary); }
+        .dsh-toolbox .toolbox-modes input:checked + span { background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-soft); color: var(--dsw-alias-label-primary); font-weight: 500; }
+        .dsh-toolbox .toolbox-modes input:focus-visible + span { outline: 2px solid var(--dsw-focus-ring-color, currentColor); }
+        .dsh-toolbox .toolbox-modes input:disabled { cursor: default; }
+        .dsh-toolbox .toolbox-modes input:disabled + span { opacity: .5; }
+        @media (forced-colors: active) { .dsh-toolbox .toolbox-modes input:checked + span { box-shadow: none; text-decoration: underline; } }
+      `}</style>
+      <h2 id="dsh-toolbox-title">{t('title')}</h2>
       {available ? (
         <>
-          {/* 1. VS Code Launch Fix */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 24 }}>
-            <div style={{ minWidth: 0 }}>
-              <div>{t('fixTitle')}</div>
-              <p style={{ margin: '8px 0 0', color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.6 }}>
-                {t('fixDescription')}
-              </p>
-            </div>
-            <Switch
-              checked={host.value?.fixVsCodeLaunch ?? false}
-              label={t('fixTitle')}
-              disabled={!writable || savingKey !== null}
-              onChange={enabled => {
-                void change('fixVsCodeLaunch', enabled)
-              }}
-            />
-          </div>
-
-          <hr style={{ border: 'none', borderTop: '1px solid var(--dsw-alias-border-subtle, rgba(255,255,255,0.08))', margin: 0 }} />
-
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 24 }}>
-            <div style={{ minWidth: 0 }}>
-              <div>{t('reasoningTitle')}</div>
-              <p style={{ margin: '8px 0 0', color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.6 }}>
-                {t('reasoningDescription')}
-              </p>
-            </div>
-            <Switch
-              checked={host.value?.fixReasoningEffort ?? false}
-              label={t('reasoningTitle')}
-              disabled={!writable || savingKey !== null}
-              onChange={enabled => { void change('fixReasoningEffort', enabled) }}
-            />
-          </div>
-
-          <hr style={{ border: 'none', borderTop: '1px solid var(--dsw-alias-border-subtle, rgba(255,255,255,0.08))', margin: 0 }} />
-
-          {/* DSH Restart Section */}
-          <div style={{ display: 'grid', gap: 16 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 24 }}>
-              <div style={{ minWidth: 0 }}>
-                <div>{t('restartTitle')}</div>
-                <p style={{ margin: '8px 0 0', color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.6 }}>
-                  {t('restartDescription')}
-                </p>
+          <section aria-label={t('ptcGroup')}>
+            <h3>{t('ptcGroup')}</h3>
+            <SettingRow label={t('ptcPrompt')} hint={t('ptcPromptHint')} help={t('help')}>
+              <Switch label={t('ptcPrompt')} checked={host.value?.ptcPrompt ?? false} disabled={disabled}
+                onChange={value => void change('ptcPrompt', value)} />
+            </SettingRow>
+            <SettingRow label={t('ptcTitle')} hint={t('ptcHint')} help={t('help')}>
+              <div className="toolbox-modes" role="radiogroup" aria-label={t('ptcTitle')}>
+                {(['off', 'stop', 'retry'] as const).map(option => (
+                  <label key={option}>
+                    <input type="radio" name="toolbox-ptc-guard" disabled={disabled} value={option}
+                      checked={mode === option} onChange={() => void change('ptcGuard', option)} />
+                    <span>{t(option)}</span>
+                  </label>
+                ))}
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                <Button variant="outline" size="sm" disabled={restarting} onClick={requestRestart}>
-                  {restarting ? t('restarting') : t('restartButton')}
-                </Button>
-              </div>
-            </div>
-
-            {/* 3. Allow Force Restart Switch */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 24, marginTop: 4 }}>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 'var(--dsw-font-size-sm, 13px)' }}>{t('forceRestartTitle')}</div>
-                <p style={{ margin: '4px 0 0', color: 'var(--dsw-alias-label-secondary)', fontSize: 'var(--dsw-font-size-xs, 12px)', lineHeight: 1.5 }}>
-                  {t('forceRestartDescription')}
-                </p>
-              </div>
-              <Switch
-                checked={host.value?.allowForceRestart ?? false}
-                label={t('forceRestartTitle')}
-                disabled={!writable || savingKey !== null}
-                onChange={enabled => {
-                  void change('allowForceRestart', enabled)
-                }}
-              />
-            </div>
-          </div>
-
-          {!writable && <p role="status">{t('readOnly')}</p>}
+            </SettingRow>
+            {mode === 'retry' && <p role="status">{t('retryCost')}</p>}
+          </section>
+          <section aria-label={t('restartGroup')}>
+            <h3>{t('restartGroup')}</h3>
+            <SettingRow label={t('restartTitle')} hint={t('restartHint')} help={t('help')}>
+              <Button variant="outline" size="sm" disabled={restarting || saving} onClick={requestRestart}>
+                {restarting ? t('restarting') : t('restartButton')}
+              </Button>
+            </SettingRow>
+            <SettingRow label={t('forceRestartTitle')} hint={t('forceRestartDescription')} help={t('help')}>
+              <Switch label={t('forceRestartTitle')} checked={host.value?.allowForceRestart ?? false} disabled={disabled}
+                onChange={value => void change('allowForceRestart', value)} />
+            </SettingRow>
+          </section>
+          {!host.writable && <p role="status">{t('readOnly')}</p>}
+          {feedback && <p role={saving ? 'status' : 'alert'}>{t(feedback)}</p>}
         </>
       ) : (
         <p role="status">{t(host.status === 'loading' ? 'loading' : 'unavailable')}</p>
       )}
-
-      {savingKey !== null && <p role="status">{t('saving')}</p>}
-      {savingKey === null && feedback && <p role={feedback === 'failed' ? 'alert' : 'status'}>{t(feedback)}</p>}
     </section>
   )
 }
@@ -185,9 +174,29 @@ function RestartMenuItem({ onDismiss, useToolbox, useRestart, requestRestart, t 
   )
 }
 
-function RestartDialog({ useToolbox, useRestart, closeRestart, confirmRestart, t }: RestartProps) {
+function RestartDialog({ useToolbox, useRestart, closeRestart, confirmRestart, observeRestart, stopChecking, t }: RestartProps) {
   const host = useToolbox(value => value)
   const state = useRestart(value => value)
+  // A ready worker can still fail after the HTTP response (e.g. graceful exit timeout).
+  useEffect(() => {
+    const restartId = state.restartId
+    if (!restartId) return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    const deadline = setTimeout(() => {
+      controller.abort()
+      stopChecking(restartId)
+    }, 120_000)
+    const check = async () => {
+      try {
+        const response = await fetch(`/api/toolbox/restart/status?restartId=${encodeURIComponent(restartId)}`, { signal: controller.signal })
+        if (response.ok && !controller.signal.aborted) observeRestart((await response.json() as { restart: RestartResult }).restart)
+      } catch { /* The host normally disconnects while restarting. */ }
+      if (!controller.signal.aborted) timer = setTimeout(check, 3000)
+    }
+    timer = setTimeout(check, 3000)
+    return () => { clearTimeout(timer); clearTimeout(deadline); controller.abort() }
+  }, [state.restartId, observeRestart, stopChecking])
   const available = host.status === 'ready' && host.value !== undefined
   return (
     <Modal
@@ -221,9 +230,27 @@ export function apply(ctx: Context): void {
   const restart = createSnapshotStore<RestartState>({ open: false, busy: false, message: null, error: null })
   const face: ToolboxFace = {
     hooks: { toolbox: form, restart },
-    setEnabled: (key, enabled) => form.set(key, enabled),
-    requestRestart: () => restart.set({ ...restart.getSnapshot(), open: true }),
+    setSetting: (key, value) => form.set(key, value),
+    requestRestart: () => {
+      const state = restart.getSnapshot()
+      restart.set({ ...state, open: true, message: state.busy ? state.message : null, error: null })
+    },
     closeRestart: () => restart.set({ ...restart.getSnapshot(), open: false }),
+    stopChecking: restartId => {
+      const state = restart.getSnapshot()
+      if (state.restartId !== restartId) return
+      restart.set({ open: state.open, busy: false, message: t('unconfirmed'), error: null })
+    },
+    observeRestart: result => {
+      const state = restart.getSnapshot()
+      if (!state.restartId || result.restartId !== state.restartId) return
+      if (result.state === 'failed' || result.state === 'started') {
+        restart.set({ open: state.open, busy: false,
+          message: result.state === 'started' ? t('started') : null,
+          error: result.state === 'failed' ? t('failedRestart') : null,
+        })
+      }
+    },
     confirmRestart: async () => {
       const state = restart.getSnapshot()
       if (!state.open || state.busy) return
@@ -236,10 +263,15 @@ export function apply(ctx: Context): void {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ allowForce: host.value.allowForceRestart }),
         })
+        if (resp.status === 409) throw new Error(t('alreadyRestarting'))
         if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`)
         const result = (await resp.json()) as RestartResponse
         if (!result.ok) throw new Error(result.error || t('restartFailed'))
-        restart.set({ ...restart.getSnapshot(), message: result.message || t('restartingNotice') })
+        if (!result.restartId) {
+          restart.set({ ...restart.getSnapshot(), busy: false, message: t('unconfirmed'), error: null })
+          return
+        }
+        restart.set({ ...restart.getSnapshot(), restartId: result.restartId, message: result.message || t('restartingNotice') })
       } catch (err) {
         restart.set({ ...restart.getSnapshot(), busy: false, message: null, error: err instanceof Error ? err.message : String(err) })
       }

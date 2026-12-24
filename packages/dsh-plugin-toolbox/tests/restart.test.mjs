@@ -36,8 +36,16 @@ test('registers /api/toolbox/restart route with connection service and cleans up
   })
 
   const fiber = await ctx.plugin(plugin)
-  assert.equal(registeredRoutes.length, 1)
-  const route = registeredRoutes[0]
+  assert.equal(registeredRoutes.length, 2)
+  assert.ok(!registeredRoutes.some(item => item.path === '/api/toolbox/status'))
+  const status = registeredRoutes.find(item => item.path === '/api/toolbox/restart/status')
+  assert.deepEqual(status.methods, ['GET'])
+  const url = 'http://localhost' + status.path
+  assert.equal((await status.fetch(new Request(url))).status, 400)
+  const result = await status.fetch(new Request(url + '?restartId=missing'))
+  assert.equal(result.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await result.json(), { restart: { state: 'unknown' } })
+  const route = registeredRoutes.find(item => item.path === '/api/toolbox/restart')
   assert.equal(route.path, '/api/toolbox/restart')
   assert.deepEqual(route.methods, ['POST'])
   assert.equal(route.requestBody, 'buffered')
@@ -83,8 +91,8 @@ test('registers route when connection service is provided after plugin load', as
   })
 
   await new Promise(r => setTimeout(r, 50))
-  assert.equal(registeredRoutes.length, 1)
-  assert.equal(registeredRoutes[0].path, '/api/toolbox/restart')
+  assert.equal(registeredRoutes.length, 2)
+  assert.ok(registeredRoutes.some(item => item.path === '/api/toolbox/restart'))
 
   await fiber.dispose()
   assert.equal(registeredRoutes.length, 0)
