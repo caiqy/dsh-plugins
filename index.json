@@ -152,7 +152,7 @@
     {
       "name": "@caiqy/dsh-plugin-toolbox",
       "title": "DSH 工具箱",
-      "description": "独立设置菜单与逐项功能开关；提供 Windows Desktop 的 VS Code 启动修复和带超时兜底的静默重启。",
+      "description": "精简 PTC 工具描述，检测参数复读，支持中止或每轮重试一次；可在 Windows 上重启 DSH Desktop。",
       "author": "caiqy",
       "homepage": "https://github.com/caiqy/dsh-plugins/tree/main/packages/dsh-plugin-toolbox#readme",
       "repository": {
