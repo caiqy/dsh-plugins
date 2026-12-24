@@ -1,3 +1,4 @@
+import { defaultRetries, retryChoices } from './ptc-guard.js'
 import type { GuardMode } from './ptc-stream.js'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
@@ -13,6 +14,7 @@ export const inject = ['slots', 'configForms', 'locale']
 
 interface ToolboxConfig {
   ptcGuard: GuardMode
+  ptcMaxRetries: number
   ptcPrompt: boolean
   allowForceRestart: boolean
 }
@@ -100,6 +102,11 @@ function ToolboxPage({ useToolbox, useRestart, setSetting, requestRestart, t }: 
         .dsh-toolbox section + section { border-top: 1px solid var(--dsw-alias-border-l1); margin-top: 14px; padding-top: 20px; }
         .dsh-toolbox .toolbox-row { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; padding: 9px 0; }
         .dsh-toolbox .toolbox-label { display: inline-flex; align-items: center; min-height: 30px; }
+        .dsh-toolbox .toolbox-limit { padding-top: 0; font-size: 13px; gap: 10px; }
+        .dsh-toolbox .toolbox-limit-copy { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+        .dsh-toolbox .toolbox-limit span { color: var(--dsw-alias-label-secondary); font-size: 12px; }
+        .dsh-toolbox .toolbox-limit select { font: inherit; color: inherit; background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-sm); padding: 0 8px; min-width: 70px; height: 30px; }
+        .dsh-toolbox .toolbox-limit option { color: CanvasText; background-color: Canvas; }
         .dsh-toolbox .toolbox-modes { display: inline-flex; padding: 3px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-interactive-bg-hover); }
         .dsh-toolbox .toolbox-modes label { position: relative; flex: 1 0 auto; }
         .dsh-toolbox .toolbox-modes input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
@@ -130,7 +137,19 @@ function ToolboxPage({ useToolbox, useRestart, setSetting, requestRestart, t }: 
                 ))}
               </div>
             </SettingRow>
-            {mode === 'retry' && <p role="status">{t('retryCost')}</p>}
+            {mode === 'retry' && (
+              <div className="toolbox-row toolbox-limit">
+                <div className="toolbox-limit-copy">
+                  <label htmlFor="toolbox-max-retries">{t('retryLimit')}</label>
+                  <span id="toolbox-retry-cost" role="status">{t('retryCost')}</span>
+                </div>
+                <select id="toolbox-max-retries" disabled={disabled} aria-describedby="toolbox-retry-cost"
+                  value={host.value?.ptcMaxRetries ?? defaultRetries}
+                  onChange={event => void change('ptcMaxRetries', Number(event.currentTarget.value))}>
+                  {retryChoices.map(n => <option key={n} value={n}>{n}{t('retryUnit') && ` ${t('retryUnit')}`}</option>)}
+                </select>
+              </div>
+            )}
           </section>
           <section aria-label={t('restartGroup')}>
             <h3>{t('restartGroup')}</h3>

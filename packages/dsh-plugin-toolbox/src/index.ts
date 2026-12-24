@@ -1,16 +1,20 @@
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { requestRestart, restartRoot, getRestartStatus } from './restart.js'
-import { installPtc, loopIdentity, type GuardMode } from './ptc-stream.js'
+import { defaultRetries, retryChoices } from './ptc-guard.js'
+import { installPtc, loopApi, type GuardMode } from './ptc-stream.js'
 
 export const name = 'toolbox'
 
+type RetryLimit = typeof retryChoices[number]
+
 export const Config: z<
-  { ptcGuard?: GuardMode; ptcPrompt?: boolean; allowForceRestart?: boolean },
-  { ptcGuard: Volatile<GuardMode>; ptcPrompt: Volatile<boolean>; allowForceRestart: Volatile<boolean> }
+  { ptcGuard?: GuardMode; ptcMaxRetries?: RetryLimit; ptcPrompt?: boolean; allowForceRestart?: boolean },
+  { ptcGuard: Volatile<GuardMode>; ptcMaxRetries: Volatile<RetryLimit>; ptcPrompt: Volatile<boolean>; allowForceRestart: Volatile<boolean> }
 > = z.object({
   // Old trial profiles may still store observe. Like off, it never wraps a stream.
   ptcGuard: z.union([z.const('off'), z.const('observe'), z.const('stop'), z.const('retry')]).default('off').volatile(),
+  ptcMaxRetries: z.union(retryChoices.map(value => z.const(value))).default(defaultRetries).volatile(),
   ptcPrompt: z.boolean().default(false).volatile(),
   allowForceRestart: z.boolean().default(false).volatile(),
 })
@@ -32,7 +36,8 @@ interface ConnectionService {
 export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
   const profile = ctx.get('profileContext') as { dir: string; installAnchor: string } | undefined
   const root = restartRoot(profile?.dir)
-  installPtc(ctx, () => config.ptcGuard.get(), () => config.ptcPrompt.get(), loopIdentity(profile?.installAnchor))
+  installPtc(ctx, () => config.ptcGuard.get(), () => config.ptcPrompt.get(), loopApi(profile?.installAnchor),
+    () => config.ptcMaxRetries.get())
 
   // Register the restart API endpoint once the connection service becomes available
   ctx.inject?.(['connection'], (connCtx: Context) => {

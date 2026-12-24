@@ -1,3 +1,6 @@
+export const retryChoices = [1, 2, 3, 4, 5] as const
+export const defaultRetries = 3
+
 type Field = 'description' | 'justification'
 export interface Hit {
   field: Field

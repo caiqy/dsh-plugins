@@ -103,7 +103,7 @@
     {
       "name": "@caiqy/dsh-plugin-toolbox",
       "title": "DSH 工具箱",
-      "description": "精简 PTC 工具描述，检测参数复读，支持中止或每轮重试一次；可在 Windows 上重启 DSH Desktop。",
+      "description": "精简 PTC 工具描述，检测参数复读或超长，支持中止或自动重试；可在 Windows 上重启 DSH Desktop。",
       "author": "caiqy",
       "homepage": "https://github.com/caiqy/dsh-plugins/tree/main/packages/dsh-plugin-toolbox#readme",
       "repository": {

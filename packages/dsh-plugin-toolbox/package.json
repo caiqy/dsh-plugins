@@ -1,6 +1,6 @@
 {
   "name": "@caiqy/dsh-plugin-toolbox",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "DSH 工具箱：PTC 参数防复读与 Windows Desktop 重启。",
   "type": "module",
   "license": "MIT",

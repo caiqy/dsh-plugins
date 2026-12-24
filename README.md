@@ -15,7 +15,7 @@ https://raw.githubusercontent.com/caiqy/dsh-plugins/main/index.json
 | 插件 | npm 包 | 版本 |
 | --- | --- | --- |
 | Web Search | `@caiqy/dsh-plugin-web-search` | `0.1.1` |
-| DSH 工具箱 | `@caiqy/dsh-plugin-toolbox` | `0.4.0` |
+| DSH 工具箱 | `@caiqy/dsh-plugin-toolbox` | `0.4.1` |
 | 子智能体注册表 | `@caiqy/dsh-subagent-registry` | `0.17.0-dsh.6` |
 
 BrowserSkill 增强版 `0.4.1-dsh.2` 已从本市场下架，历史 npm 包仍可用。该版本配套官方 CLI/daemon/浏览器扩展 0.4.1、协议 1.8；不能与官方 DSH 插件同时启用。增强仅限 DSH 插件层，不定制浏览器扩展或 bsk。此前兼容扩展候选已撤回，不应加载；[发布回执](artifacts/browserskill-upstream-041/release-0.4.1-dsh.2/RELEASE.md)和[验收及已知限制](artifacts/browserskill-upstream-041/DELIVERY.md)分别记录发行包与原候选证据。
@@ -69,7 +69,7 @@ pnpm test             # 全部冒烟测试（node --test，无框架）
 
 ## DSH 工具箱
 
-[DSH 工具箱](packages/dsh-plugin-toolbox/README.md)（`@caiqy/dsh-plugin-toolbox`）在设置中增加独立菜单，0.4.0 面向 DSH `^0.3.0-rc.5`，提供 PTC 工具描述精简、参数防复读和 Windows Desktop 重启。设置自动保存。
+[DSH 工具箱](packages/dsh-plugin-toolbox/README.md)（`@caiqy/dsh-plugin-toolbox`）在设置中增加独立菜单，0.4.1 面向 DSH `^0.3.0-rc.5`，提供 PTC 工具描述精简、参数防复读与可配置自动重试，以及 Windows Desktop 重启。设置自动保存。
 
 ```sh
 pnpm --filter @caiqy/dsh-plugin-toolbox typecheck

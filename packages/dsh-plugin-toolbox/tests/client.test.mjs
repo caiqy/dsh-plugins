@@ -86,7 +86,8 @@ test('Settings and More share confirmation, restart state, and the persisted for
   assert.equal(await face.setSetting('allowForceRestart', true), true)
   assert.equal(await face.setSetting('ptcGuard', 'retry'), true)
   assert.equal(await face.setSetting('ptcPrompt', true), true)
-  assert.deepEqual(writes, [['allowForceRestart', true], ['ptcGuard', 'retry'], ['ptcPrompt', true]])
+  assert.equal(await face.setSetting('ptcMaxRetries', 5), true)
+  assert.deepEqual(writes, [['allowForceRestart', true], ['ptcGuard', 'retry'], ['ptcPrompt', true], ['ptcMaxRetries', 5]])
 
   const render = (slot = 'settings.section', extra = {}) => {
     helpCalls.length = switchCalls.length = buttonCalls.length = menuCalls.length = 0
@@ -109,13 +110,23 @@ test('Settings and More share confirmation, restart state, and the persisted for
   assert.ok(switchCalls.every(item => !item.checked))
   assert.equal(helpCalls.length, 4)
   assert.ok(helpCalls.every(item => item.openOnClick && item.portal && item.children.props['aria-label']))
-  assert.match(helpCalls[1].label, /每轮最多.*一次/)
+  assert.match(helpCalls[1].label, /改写出错的字段/)
+  assert.doesNotMatch(html, /toolbox-max-retries/)
   assert.match(helpCalls[3].label, /未保存.*丢失/)
   snapshot = { ...snapshot, value: { ...snapshot.value, ptcGuard: 'observe' } }
   assert.equal(render(), html)
   snapshot = { ...snapshot, value: { ...snapshot.value, ptcGuard: 'retry' } }
-  assert.match(render(), /可能产生费用/)
-  assert.match(render('settings.section', { t: key => dictionaries.en[key] }), /Retry once/)
+  const retryHtml = render()
+  assert.match(retryHtml, /可能产生费用/)
+  assert.match(retryHtml, /每轮最多重试/)
+  assert.equal(retryHtml.match(/<option /g).length, 5)
+  assert.match(retryHtml, /value="3" selected=""/)
+  snapshot = { ...snapshot, value: { ...snapshot.value, ptcMaxRetries: 5 } }
+  assert.match(render(), /value="5" selected=""/)
+  assert.match(render('settings.section', { t: key => dictionaries.en[key] }), /Max retries per turn/)
+  snapshot = { ...snapshot, writable: false }
+  assert.match(render(), /<select[^>]+disabled=""/)
+  snapshot = { ...snapshot, writable: true }
   render()
 
   // Settings and More open the same dialog; neither requests a restart until confirmed.
@@ -188,6 +199,7 @@ test('Settings and More share confirmation, restart state, and the persisted for
   assert.match(render('shell.overlay'), /已有重启请求/)
   snapshot = { ...snapshot, writable: false }
   assert.match(render(), /只读/)
+  assert.match(render(), /<select[^>]+disabled=""/)
   assert(switchCalls.every(item => item.disabled))
   snapshot = { ...snapshot, status: 'loading', value: undefined }
   assert.match(render(), /正在读取/)

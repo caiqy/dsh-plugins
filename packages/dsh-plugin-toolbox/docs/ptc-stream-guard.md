@@ -1,6 +1,6 @@
 # PTC 工具参数流防复读方案
 
-状态：0.4.0 已实现提示词、检测及单次重试。目标包：`@caiqy/dsh-plugin-toolbox`。不修改宿主、模型网关、PTC 执行器或用户预设。
+已实现提示词、流式检测、按轮限次的自动重试与纠正提示。目标包：`@caiqy/dsh-plugin-toolbox`。不修改宿主、模型网关、PTC 执行器或用户预设。
 
 ## 故障与目标
 
@@ -11,7 +11,7 @@
 ## 实现边界
 
 - `src/ptc-stream.ts` 为 `systemPrompt.section` 注册 `toolbox:ptc-description`，在当前作用域可见 `run_code` 且 `ptcPrompt` 打开时提供短摘要约束。保留官方工具说明和权限规则，不改预设。
-- 从 `profileContext.installAnchor` 定位宿主 `dsh-agent-loop` 使用的 `dsh-llm`，调用同一模块的 `isAgentLoopRequest`（对象身份标记不随复制继承）。仅包装标记有效、声明 `run_code` 且与 `agent/request` 会话 ID、取消信号匹配的流。宿主不提供标记 API 时放行；不对辅助流消耗恢复额度。`ptcGuard` 在每次请求开始时读取，默认 `off`。
+- 从 `profileContext.installAnchor` 定位宿主 `dsh-agent-loop` 使用的 `dsh-llm`，调用同一模块的 `isAgentLoopRequest`（对象身份标记不随复制继承）。仅包装标记有效、声明 `run_code` 且与 `agent/request` 会话 ID、取消信号匹配的流。宿主不提供标记或结构化错误 API 时放行；不对辅助流消耗恢复额度。`ptcGuard` 在每次请求开始时读取，默认 `off`。
 - 每条流按块索引独立解析。仅声明 `run_code` 的主请求允许名称或 ID 为空；显式其他名称不处理，非空 ID 冲突时放行。多工具流须有稳定的调用 ID，名称延迟时暂存最多 4096 个 UTF-16 单元。无法确认身份的块放行，不记录参数。
 - `src/ptc-guard.ts` 逐片识别外层字符串键值，解码转义和代理对，跳过代码与嵌套值；这是有限状态扫描而非完整 JSON 校验器。
 - `description` 上限 256、`justification` 上限 512 个码点。两者都检查末尾 8–40 个码点的短语连续重复六次，排除不含字母或数字的片段。合法的长描述或重复文字也可能命中。
@@ -19,9 +19,15 @@
 
 ## 重试与结算
 
-第一次允许重试时，先消耗本轮信号对应的恢复额度，再发出 `finish.error`（`TOOLBOX_PTC_REPETITION`）。宿主把当前尝试结算为 `assistant/attempt`，插件在 `agent/request-error` 校验错误码、当前请求待恢复标记、会话 ID、取消信号、轮次和步骤后返回 `{ kind: "retry" }`。由宿主重新准备请求，不重复调用流中间件的 `next()`。
+在本轮第一次 `agent/request` 时读取 `ptcMaxRetries`（1–5，默认 3），同一取消信号、会话和轮次共享额度。原始尝试不计入，预算不跨重启或热重载。
 
-仅中止模式或额度耗尽时直接抛错，避免失败终态再次进入宿主 `always` 策略。用户主动取消优先；预算只在当前加载实例和当前轮次信号内有效，不跨重启或热重载。普通上游错误仍由原有策略处理。
+还有额度时，插件先关闭上游，发出 `finish.error`（`TOOLBOX_PTC_REPETITION`），由宿主将当前尝试结算为 `assistant/attempt`。在 `agent/request-error` 核对错误码、待恢复标记、会话、信号、轮次和步骤后，记录一次重试并返回 `{ kind: "retry" }`。不重复调用流中间件的 `next()`。
+
+使用 `llm/retry` 和 `llm/retry-started` 展示原生进度，无额外等待。每个步骤和供应商使用独立的重试编号与策略键，不占用网络重试次数。新步骤从 1 开始显示，分母为该步骤开始重试时本轮剩余的次数；展开详情可看到本轮累计次数与原因。
+
+重试不会重新组装静态提示词。`systemPrompt.context` 的 `toolbox:ptc-recovery` 在宿主刷新运行时上下文时给出一次纠正，区分描述、授权理由及超长、重复，不复制参数内容。提示随宿主上下文快照记录，主请求入流即清除待用提示，后续快照取代先前提示。
+
+中止模式或额度用尽后再次命中时，通过主循环同一模块的 `LlmError.fromFailure` 抛出带错误码、字段和原因的错误，避免普通异常显示 `UNKNOWN`，也避免终态再次进入宿主 `always` 策略。用户取消优先，普通上游错误仍由宿主处理。
 
 ## 宿主契约与落点
 
@@ -29,7 +35,7 @@
 
 - `@deepseek-ai/dsh-llm/lib/index.js:478–493,1032–1039,2434–2456`：主循环标记、工具参数增量、流中间件与迭代器关闭。
 - `@deepseek-ai/dsh-llm-pi-ai/lib/index.js:1768–1790,2344–2356`：工具名称和 ID 取自开始片；消费者提前退出时取消适配器。
-- `@deepseek-ai/dsh-agent-loop/lib/index.js:888–951,1096–1103`：请求标记、异常结算与失败终态分支。
+- `@deepseek-ai/dsh-agent-loop/lib/index.js:814–821,857–951,1096–1103`：结构化错误、上下文刷新、请求标记与异常结算。
 - `@deepseek-ai/dsh-llm-retry/lib/index.js:160–175`：始终重试策略与普通策略差异。
 
 ## 验证
@@ -43,4 +49,4 @@ $env:ELECTRON_RUN_AS_NODE = '1'
 & $env:DSH_NODE_EXECUTABLE packages/dsh-plugin-toolbox/tests/ptc.host.cjs
 ```
 
-该检查不启动 Desktop、不发模型请求。普通和始终重试策略均须放行共用同一取消信号、未标记的辅助流。仅声明 `run_code` 的主请求即使工具名称和 ID 为空，也须在首次复读时返回一次重试、第二次复读时停止，并验证流关闭和提示词移除。尚须在授权的隔离 profile 中确认实际设置保存、错误提示、手动继续和不同插件加载顺序。
+该检查不启动 Desktop、不发模型请求。普通和始终重试策略均须放行共用同一取消信号、未标记的辅助流。仅声明 `run_code` 的主请求即使工具名称和 ID 为空，也须在默认设置下连续重试三次、第四次复读时以结构化错误停止，并验证原生事件、流关闭和纠正提示的生效与移除。尚须在授权的隔离 profile 中确认实际设置保存、错误提示、手动继续和不同插件加载顺序。

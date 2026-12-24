@@ -4,6 +4,10 @@
 
 ## 当前功能
 
+### 0.4.1 升级说明
+
+已开启自动重试的用户升级后，每轮重试上限从 1 次变为 3 次，可在「参数防复读」下调整为 1–5 次。重试时显示进度并提示模型改写异常字段，停止时显示原因和已重试次数。关闭或中止模式不会自动开启重试。
+
 ### 0.4.0 升级说明
 
 - 声明支持的宿主范围为 `engines.dsh: ^0.3.0-rc.5`，以安装版 DSH 0.3.0-rc.5 做离线组件验证。较旧宿主请使用 `@caiqy/dsh-plugin-toolbox@0.3.0`，不要绕过版本检查。
@@ -26,8 +30,10 @@
 ### 2. PTC 工具调用（默认关闭）
 
 - **精简工具描述**：仅在可使用 `run_code` 时提示模型用一种语言写一句操作摘要，不重复、不翻译，必要时简短说明授权理由。不修改用户预设，也不保证模型一定遵循。
-- **参数防复读**：关闭 / 中止 / 重试一次。只检查 `run_code` 顶层的 `description`（超过 256 个 Unicode 码点）和 `justification`（超过 512 个码点），两个字段也会检测 8–40 个码点的短语连续重复 6 次。代码、嵌套字段、正文及思考内容不受限制。
-- **重试一次**：中止异常生成，交给宿主重新生成当前步骤，不补全残缺调用或重新执行此前的工具。每轮最多额外请求一次模型，可能增加费用。再次命中则停止，可手动发送“继续”。不改变服务商的网络错误重试策略。
+- **参数防复读**：关闭 / 中止 / 自动重试。只检查 `run_code` 顶层的 `description`（超过 256 个 Unicode 码点）和 `justification`（超过 512 个码点），两个字段也会检测 8–40 个码点的短语连续重复 6 次。代码、嵌套字段、正文及思考内容不受限制。
+- **自动重试**：由宿主重新生成当前步骤，不补全或执行残缺调用。下一次请求会收到针对出错字段和原因的改写提示，不包含复读原文。该提示不依赖「精简工具描述」开关。
+- **每轮最多重试**：选择自动重试后可设为 1–5 次，默认 3 次，原请求不计入。已使用 `ptcGuard: retry` 的旧配置也按 3 次处理；想保留旧行为可选 1 次。每轮的所有步骤共用次数，调整上限从下一轮生效。重试会额外请求模型，可能产生费用，不改变服务商的网络错误重试策略。
+- **进度与停止原因**：会话中显示宿主原生的“正在重试模型请求（1/3）”，展开可看具体字段、原因和本轮次数。用完次数后再命中会停止并显示已重试次数，可手动发送“继续”。
 
 只处理能确认身份的主循环请求。缺少宿主标记、无法确认工具身份或没有参数增量时，不提前拦截。详见[实现与验证](docs/ptc-stream-guard.md)。
 
@@ -44,8 +50,8 @@ dsh plugin --profile desktop add @caiqy/dsh-plugin-toolbox@dsh
 ```
 
 ```sh
-pnpm release toolbox 0.4.0 --check  # 只构建、测试、打包
-pnpm release toolbox 0.4.0          # 发布已提交并推送的版本
+pnpm release toolbox 0.4.1 --check  # 只构建、测试、打包
+pnpm release toolbox 0.4.1          # 发布已提交并推送的版本
 ```
 
 在仓库根目录构建与验证：
@@ -66,7 +72,7 @@ dsh plugin --profile plugins-dev add link:./packages/dsh-plugin-toolbox
 
 ```sh
 pnpm -C packages/dsh-plugin-toolbox pack --pack-destination ../../.tmp/toolbox-dist
-dsh plugin --profile desktop add ./.tmp/toolbox-dist/caiqy-dsh-plugin-toolbox-0.4.0.tgz
+dsh plugin --profile desktop add ./.tmp/toolbox-dist/caiqy-dsh-plugin-toolbox-0.4.1.tgz
 ```
 
 安装后在 **设置 → DSH 工具箱** 中管理功能。
@@ -80,11 +86,12 @@ dsh plugin --profile desktop add ./.tmp/toolbox-dist/caiqy-dsh-plugin-toolbox-0.
     allowForceRestart: false
     ptcPrompt: false
     ptcGuard: 'off'  # off / stop / retry
+    ptcMaxRetries: 3  # 1–5，仅在 retry 模式下生效
 ```
 
 ## 开发约定
 
-后端在 `src/index.ts` 的 `Config` 增加字段，默认值明确，必须声明 `.volatile()`，否则宿主不会向设置页面暴露字段。动态配置由 Cordis 原地更新，下一次组装提示词或发起请求时读取最新设置。
+后端在 `src/index.ts` 的 `Config` 增加字段，默认值明确，必须声明 `.volatile()`，否则宿主不会向设置页面暴露字段。动态配置由 Cordis 原地更新，除每轮重试上限外，下一次组装提示词或发起请求时读取最新设置。
 
 独立辅助程序位于 `res/restart-worker.ps1`，打包时包含在 npm 包的 `res` 目录中。宿主通过 `/api/toolbox/restart` 端点响应前端请求，执行身份与环境校验、创建临时运行区并向辅助程序发出握手信号。客户端在 `src/client.tsx` 注册设置页、“更多”菜单项及共享确认弹窗；两个入口复用同一份重启状态，确认时读取最新配置。重启请求被接受后，客户端每 3 秒通过 `GET /api/toolbox/restart/status?restartId=…` 查询本次结果，最多等待 2 分钟。缺少编号时拒绝查询；结果未知时不自动重试。临时目录按 `profileContext.dir` 隔离，目录被清理或没有稳定的 profile 标识时，重载后可能无法恢复记录。检测到新进程存活不等于宿主服务、插件或会话已恢复。
 
