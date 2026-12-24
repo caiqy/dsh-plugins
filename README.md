@@ -14,12 +14,11 @@ https://raw.githubusercontent.com/caiqy/dsh-plugins/main/index.json
 
 | 插件 | npm 包 | 版本 |
 | --- | --- | --- |
-| BrowserSkill 增强版 | `@caiqy/browser-skill-dsh-plugin` | `0.4.1-dsh.2` |
 | Web Search | `@caiqy/dsh-plugin-web-search` | `0.1.1` |
-| DSH 工具箱 | `@caiqy/dsh-plugin-toolbox` | `0.2.3` |
+| DSH 工具箱 | `@caiqy/dsh-plugin-toolbox` | `0.4.0` |
 | 子智能体注册表 | `@caiqy/dsh-subagent-registry` | `0.17.0-dsh.6` |
 
-BrowserSkill 增强版 `0.4.1-dsh.2` 已公开发行，配套官方 CLI/daemon/浏览器扩展 0.4.1、协议 1.8；不能与官方 DSH 插件同时启用。发行使用 npm 的 `dsh` 标签和索引中的精确版本，不覆盖官方 npm 包。增强仅限 DSH 插件层，不定制浏览器扩展或 bsk。此前兼容扩展候选已撤回，不应加载；[发布回执](artifacts/browserskill-upstream-041/release-0.4.1-dsh.2/RELEASE.md)和[验收及已知限制](artifacts/browserskill-upstream-041/DELIVERY.md)分别记录发行包与原候选证据。
+BrowserSkill 增强版 `0.4.1-dsh.2` 已从本市场下架，历史 npm 包仍可用。该版本配套官方 CLI/daemon/浏览器扩展 0.4.1、协议 1.8；不能与官方 DSH 插件同时启用。增强仅限 DSH 插件层，不定制浏览器扩展或 bsk。此前兼容扩展候选已撤回，不应加载；[发布回执](artifacts/browserskill-upstream-041/release-0.4.1-dsh.2/RELEASE.md)和[验收及已知限制](artifacts/browserskill-upstream-041/DELIVERY.md)分别记录发行包与原候选证据。
 
 发版使用 GitHub Actions + npm Trusted Publishing（OIDC），不需要在 CI 保存 npm token 或重复浏览器登录。先在对应源码仓库修改版本并推送，再在本仓库选择一个插件发版（版本号为示例）：
 
@@ -38,7 +37,7 @@ pnpm release subagent-registry 0.17.0-dsh.1 --check
 
 本机需已登录 GitHub CLI；可用 `--ref <branch-or-tag>` 指定已推送的候选。各插件在自己的源码仓库运行发布工作流，只发布所选包。也可推送 `web-search-v<version>` / `toolbox-v<version>` / `caiqy-dsh-plugin-v<version>` tag 触发，或在对应仓库 Actions 手动运行。npm 发布仍需先为每个包配置 Trusted Publisher；新连接需在页面给出的期限内（通常 48 小时）完成一次真实 OIDC 发布来激活，检查模式不能激活连接。BrowserSkill 和注册表手动运行须选择增强分支 `dsh/enhanced`，不要使用跟随上游的 `main` 发布。
 
-工作流会类型检查、构建、测试、打包并验证真实公开 npm 包。市场索引在 Web Search / Toolbox 工作流成功后及每小时第 17、47 分钟同步；BrowserSkill 和注册表发行会由定时任务接入。也可以立即手动同步指定插件：
+工作流会类型检查、构建、测试、打包并验证真实公开 npm 包。市场索引在 Web Search / Toolbox 工作流成功后及每小时第 17、47 分钟同步已收录的插件，不会自动恢复已下架的条目。也可以立即手动同步指定插件：
 
 ```sh
 gh workflow run sync-market-index.yml --repo caiqy/dsh-plugins -f plugin=subagent-registry
