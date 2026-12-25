@@ -1,5 +1,8 @@
 export const zh = {
   title: 'DSH 工具箱',
+  historyGroup: '会话历史',
+  sessionRead: '按 ID 读取会话',
+  sessionReadHint: '允许 AI 用 session_read 读取本工作区的其他会话，包括已归档会话。完全访问权限下也能跨工作区读取。',
   ptcGroup: 'PTC 工具调用',
   ptcPrompt: '精简工具描述',
   ptcPromptHint: '提示模型只用一种语言写一句操作摘要，不重复，也不翻译。',
@@ -38,6 +41,9 @@ export const zh = {
 
 export const en: Record<keyof typeof zh, string> = {
   title: 'DSH Toolbox',
+  historyGroup: 'Session history',
+  sessionRead: 'Read sessions by ID',
+  sessionReadHint: 'Allow AI to use session_read for other sessions in this workspace, including archived ones. Full Access also allows other workspaces.',
   ptcGroup: 'PTC tool calls',
   ptcPrompt: 'Keep descriptions short',
   ptcPromptHint: 'Ask the model for one sentence in one language, without repetition or translation.',

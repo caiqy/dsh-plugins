@@ -1,7 +1,7 @@
 {
   "name": "@caiqy/dsh-plugin-toolbox",
-  "version": "0.4.1",
-  "description": "DSH 工具箱：PTC 参数防复读与 Windows Desktop 重启。",
+  "version": "0.5.0",
+  "description": "DSH 工具箱：按 ID 读取会话、PTC 参数防复读与 Windows Desktop 重启。",
   "type": "module",
   "license": "MIT",
   "engines": { "dsh": "^0.3.0-rc.5" },
@@ -18,7 +18,7 @@
     "./client": { "types": "./lib/client.d.ts", "default": "./lib/client.js" },
     "./package.json": "./package.json"
   },
-  "files": ["lib/client.*", "lib/index.*", "lib/labels.*", "lib/ptc-guard.*", "lib/ptc-stream.*", "lib/restart.*", "docs/ptc-stream-guard.md", "res", "cordis.patch.yml", "README.md"],
+  "files": ["lib/client.*", "lib/index.*", "lib/labels.*", "lib/ptc-guard.*", "lib/ptc-stream.*", "lib/restart.*", "lib/session-read.*", "docs/ptc-stream-guard.md", "res", "cordis.patch.yml", "README.md"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {

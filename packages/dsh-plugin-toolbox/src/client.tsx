@@ -13,6 +13,7 @@ import { zh, en } from './labels.js'
 export const inject = ['slots', 'configForms', 'locale']
 
 interface ToolboxConfig {
+  sessionRead: boolean
   ptcGuard: GuardMode
   ptcMaxRetries: number
   ptcPrompt: boolean
@@ -150,6 +151,13 @@ function ToolboxPage({ useToolbox, useRestart, setSetting, requestRestart, t }: 
                 </select>
               </div>
             )}
+          </section>
+          <section aria-label={t('historyGroup')}>
+            <h3>{t('historyGroup')}</h3>
+            <SettingRow label={t('sessionRead')} hint={t('sessionReadHint')} help={t('help')}>
+              <Switch label={t('sessionRead')} checked={host.value?.sessionRead ?? false} disabled={disabled}
+                onChange={value => void change('sessionRead', value)} />
+            </SettingRow>
           </section>
           <section aria-label={t('restartGroup')}>
             <h3>{t('restartGroup')}</h3>

@@ -4,6 +4,10 @@
 
 ## 当前功能
 
+### 0.5.0 升级说明
+
+新增 `session_read`，默认关闭。需要接续其他会话时，在「会话历史」开启「按 ID 读取会话」。仅完全访问权限可跨工作区读取。
+
 ### 0.4.1 升级说明
 
 已开启自动重试的用户升级后，每轮重试上限从 1 次变为 3 次，可在「参数防复读」下调整为 1–5 次。重试时显示进度并提示模型改写异常字段，停止时显示原因和已重试次数。关闭或中止模式不会自动开启重试。
@@ -37,6 +41,31 @@
 
 只处理能确认身份的主循环请求。缺少宿主标记、无法确认工具身份或没有参数增量时，不提前拦截。详见[实现与验证](docs/ptc-stream-guard.md)。
 
+### 3. 按 ID 读取会话（默认关闭）
+
+在 **设置 → DSH 工具箱 → 会话历史** 开启后，Agent 可以使用 `session_read`。只给出完整会话 ID 即可读取最近的对话，不需要工作区路径。只读和工作区写入权限下，目标会话与调用者的创建目录必须完全一致；仅完全访问（Full Access）可跨工作区。权限以调用会话为准，不能通过工具参数提升。关闭后，新步骤不再声明该工具，旧引用也不能继续读取。
+
+| 参数 | 含义 |
+| --- | --- |
+| `sessionId` | 唯一必填项。宿主工作区已登记的其他会话 ID，包括已归档会话。不接受文件路径。 |
+| `view` | `conversation`（默认）只看用户和助手可见消息；`user` 只看用户原话；`timeline` 在对话中增加工具调用摘要、成败和异常结束原因代码。 |
+| `limit` | 每页最多 1–100 条，默认 20。按条目而非轮次计数。 |
+| `cursor` | 省略或 `end` 从最新内容向前读；`start` 从头读；`from:N` 从事件序号 N 开始（含），`before:N` 读 N 之前（不含）。翻页时保持会话和视图不变，直接传回 `older` 或 `newer`。 |
+
+```ts
+const sessionId = 'session-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'
+const page = await tools.session_read({ sessionId })
+inspect(page.entries)
+if (page.older) inspect(await tools.session_read({ sessionId, cursor: page.older }))
+inspect(await tools.session_read({ sessionId, view: 'user', cursor: 'start', limit: 5 }))
+```
+
+结果包含 `sessionId`、`workspaceId`、`archived`、`view` 和按时间正序排列的 `entries`（`seq` 为事件序号，`time` 为 Unix 毫秒，`kind` 为类别，`text` 为内容）。每页 JSON 不超过 24 KiB。长消息分段返回，同一 `seq` 按 `part`（从 0 开始）拼接，共 `parts` 段。缺少对应游标表示该方向没有更多可见内容。
+
+工具不列举、搜索、激活或恢复会话。使用宿主工作区索引定位会话；活动会话读取内存快照，其他会话通过宿主只读句柄读取。分页限制返回量，不保证存储后端只解码一页。不可访问与不存在的 ID 使用相同提示。
+
+不返回系统提示、注入上下文、模型推理、工具原始参数和结果正文。附件只显示类型占位；`timeline` 可包含 `run_code` 的操作描述。对话原文和操作描述仍可能包含隐私信息，开启前请确认允许将这些内容提供给当前模型。历史消息仅作参考，不代表本轮授权。
+
 ## 发布与安装
 
 发布使用仓库的 `publish-toolbox.yml` 工作流和 npm Trusted Publishing（OIDC）；Windows runner 先验证 PowerShell 辅助程序，Linux runner 再构建、测试并打包，包内必须含 `res/restart-worker.ps1`。首次发布 `0.2.2` 用于初始化 npm 包；后续版本由 GitHub Actions 发布，不向 CI 复制本机凭据。
@@ -50,8 +79,8 @@ dsh plugin --profile desktop add @caiqy/dsh-plugin-toolbox@dsh
 ```
 
 ```sh
-pnpm release toolbox 0.4.1 --check  # 只构建、测试、打包
-pnpm release toolbox 0.4.1          # 发布已提交并推送的版本
+pnpm release toolbox 0.5.0 --check  # 只构建、测试、打包
+pnpm release toolbox 0.5.0          # 发布已提交并推送的版本
 ```
 
 在仓库根目录构建与验证：
@@ -72,7 +101,7 @@ dsh plugin --profile plugins-dev add link:./packages/dsh-plugin-toolbox
 
 ```sh
 pnpm -C packages/dsh-plugin-toolbox pack --pack-destination ../../.tmp/toolbox-dist
-dsh plugin --profile desktop add ./.tmp/toolbox-dist/caiqy-dsh-plugin-toolbox-0.4.1.tgz
+dsh plugin --profile desktop add ./.tmp/toolbox-dist/caiqy-dsh-plugin-toolbox-0.5.0.tgz
 ```
 
 安装后在 **设置 → DSH 工具箱** 中管理功能。
@@ -84,12 +113,20 @@ dsh plugin --profile desktop add ./.tmp/toolbox-dist/caiqy-dsh-plugin-toolbox-0.
   name: '@caiqy/dsh-plugin-toolbox'
   config:
     allowForceRestart: false
+    sessionRead: false
     ptcPrompt: false
     ptcGuard: 'off'  # off / stop / retry
     ptcMaxRetries: 3  # 1–5，仅在 retry 模式下生效
 ```
 
 ## 开发约定
+
+`tests/session-read.host.cjs` 使用安装版 DSH 的 Node 运行环境和临时 JSONL 存储，验证原生工具执行、PTC 声明与卸载。工作区和权限使用测试替身，不访问日常会话。在 Desktop 的 PowerShell 环境中从仓库根目录执行：
+
+```powershell
+$env:ELECTRON_RUN_AS_NODE = '1'
+& $env:DSH_NODE_EXECUTABLE (Resolve-Path packages/dsh-plugin-toolbox/tests/session-read.host.cjs).Path | Out-String
+```
 
 后端在 `src/index.ts` 的 `Config` 增加字段，默认值明确，必须声明 `.volatile()`，否则宿主不会向设置页面暴露字段。动态配置由 Cordis 原地更新，除每轮重试上限外，下一次组装提示词或发起请求时读取最新设置。
 
