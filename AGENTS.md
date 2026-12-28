@@ -113,7 +113,7 @@ pnpm release toolbox 0.7.2 --ref <branch-or-tag> --check
 
 发版先类型检查、构建、测试，再 `npm pack --ignore-scripts`。检查通过的 tarball 会作为 Actions artifact 留存，正式发布使用同一个 tarball、公开访问及 npm `dsh` dist-tag。发布后等待精确版本可读，校验远端 SRI 和实际下载字节；不能只凭 `npm publish` 退出码判断成功。npm 版本不可覆盖，已发布版本不要重新发；如果包已经发布但后续步骤失败，单独同步索引，不通过盲目重试覆盖旧版本。
 
-市场索引由 [.github/workflows/sync-market-index.yml](.github/workflows/sync-market-index.yml) 管理：Toolbox 工作流成功后触发，每小时第 17、47 分钟也会同步已收录包；注册表发布由定时同步接入，独立 Web Search 仅保留历史条目，不再同步，不保存跨仓库写入 token。GitHub 调度可能延迟，DSH 默认另缓存 10 分钟。需要立即刷新或只同步指定插件时：
+市场索引由 [.github/workflows/sync-market-index.yml](.github/workflows/sync-market-index.yml) 管理：Toolbox 工作流成功后触发，每小时第 17、47 分钟也会同步已收录包；注册表发布由定时同步接入，独立 Web Search 已下架，不再收录或同步，不保存跨仓库写入 token。GitHub 调度可能延迟，DSH 默认另缓存 10 分钟。需要立即刷新或只同步指定插件时：
 
 ```sh
 gh workflow run sync-market-index.yml --repo caiqy/dsh-plugins -f plugin=subagent-registry

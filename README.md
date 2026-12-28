@@ -14,11 +14,10 @@ https://raw.githubusercontent.com/caiqy/dsh-plugins/main/index.json
 
 | 插件 | npm 包 | 版本 |
 | --- | --- | --- |
-| Web Search（仅保留历史版本） | `@caiqy/dsh-plugin-web-search` | `0.1.1` |
 | DSH 工具箱 | `@caiqy/dsh-plugin-toolbox` | `0.7.1` |
 | 子智能体注册表 | `@caiqy/dsh-subagent-registry` | `0.17.0-dsh.9` |
 
-独立 Web Search 不再维护，DSH 0.4 用户请迁移到[工具箱搜索](packages/dsh-plugin-toolbox/README.md#从独立插件迁移)。BrowserSkill 增强版已下架，保留[历史发布记录](artifacts/browserskill-upstream-041/release-0.4.1-dsh.2/RELEASE.md)。
+独立 Web Search 已从市场下架，npm 历史包保留，DSH 0.4 用户请迁移到[工具箱搜索](packages/dsh-plugin-toolbox/README.md#从独立插件迁移)。BrowserSkill 增强版已下架，保留[历史发布记录](artifacts/browserskill-upstream-041/release-0.4.1-dsh.2/RELEASE.md)。
 
 发版使用 GitHub Actions + npm Trusted Publishing（OIDC），不需要在 CI 保存 npm token 或重复浏览器登录。先在对应源码仓库修改版本并推送，再在本仓库选择一个插件发版（版本号为示例）：
 

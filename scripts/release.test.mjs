@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { releaseCommand, targets } from './release.mjs';
 import { syncMarketIndex } from './sync-market-index.mjs';
@@ -35,16 +36,16 @@ test('release selects exactly one repository and supports verification without p
   }
 });
 
-test('retired projects cannot be published or synced; all preserves legacy listings', async () => {
+test('retired projects cannot be published or synced; Web Search stays off the market', async () => {
   for (const id of ['web-search', 'browser-skill']) {
     assert.throws(() => releaseCommand([id, '1.0.0']), /Unknown plugin/);
     await assert.rejects(syncMarketIndex(initial, id, mockRegistry()), /Unknown plugin/);
   }
-  const legacy = { name: '@caiqy/dsh-plugin-web-search', versions: [{ version: '0.1.1' }] };
-  const calls = [];
-  const result = await syncMarketIndex({ ...initial, plugins: [...initial.plugins, legacy] }, 'all', mockRegistry(undefined, calls));
-  assert.deepEqual(result.plugins.at(-1), legacy);
-  assert.equal(calls.length, 4);
+  const market = JSON.parse(await readFile(new URL('../index.json', import.meta.url), 'utf8'));
+  const synced = await syncMarketIndex(market, 'all', mockRegistry());
+  for (const index of [market, synced]) {
+    assert.ok(!index.plugins.some(entry => entry.name === '@caiqy/dsh-plugin-web-search'));
+  }
 });
 
 test('selected index sync preserves the other plugin, keeps old versions and is idempotent', async () => {
