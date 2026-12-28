@@ -4,6 +4,7 @@ import z from '@deepseek-ai/schemastery'
 import { API_FORMATS, GENERATORS, IMAGE_MEDIA_TYPES, validateBaseUrl } from './providers.js'
 import { imageRefFromValue, outputWorkspace, saveImages } from './storage.js'
 import { registerRpc } from './rpc.js'
+import { imageProfile, resolveSize, sizeGuide } from './options.js'
 
 export const name = '@caiqy/dsh-plugin-toolbox/image'
 export const inject = ['tools']
@@ -82,6 +83,7 @@ async function resolveReferenceImages(refs, attachments, signal) {
 
 function imageGenerateText(value) {
   const text = `Saved ${value.paths.length} image(s):\n${value.paths.map((path) => `- ${path}`).join('\n')}`
+    + (value.sizeRequest ? `\nSize request: ${value.sizeRequest}` : '')
     + (value.images?.length ? `\n\nImage references (for image_generate.referenceImages): ${JSON.stringify(value.images)}` : '')
   return { type: 'text', text }
 }
@@ -110,26 +112,31 @@ const reference = {
     },
   },
 }
-const sizes = ['1024x1024', '1024x1536', '1536x1024', 'auto']
-const qualities = ['low', 'medium', 'high', 'auto']
-const parameters = {
-  type: 'object', additionalProperties: false, required: ['prompt'],
-  properties: {
-    prompt: { type: 'string', description: 'What the image should show.' },
-    referenceImages: {
-      type: 'array', items: reference,
-      description: 'For edits, copy 1–5 complete references from read_image.image or image_generate.images in order. Omit for new images.',
+
+function toolParameters(profile) {
+  const examples = profile.examples.join(', ')
+  const quality = profile.kind === 'grok' ? 'high maps to medium.'
+    : profile.kind === 'pixels' ? undefined : 'Not sent by this protocol.'
+  return {
+    type: 'object', additionalProperties: false, required: ['prompt'],
+    properties: {
+      prompt: { type: 'string', description: 'What the image should show.' },
+      referenceImages: {
+        type: 'array', items: reference,
+        description: 'For edits, copy 1–5 complete references from read_image.image or image_generate.images in order. Omit for new images.',
+      },
+      size: { type: 'string', description:
+        `Custom WIDTHxHEIGHT or auto; omit for configured default. ${profile.label} examples: ${examples}. ${sizeGuide(profile)}` },
+      quality: { type: 'string', enum: profile.qualities, ...(quality && { description: quality }) },
     },
-    size: { type: 'string', enum: sizes },
-    quality: { type: 'string', enum: qualities },
-  },
+  }
 }
 const output = {
   schema: {
     type: 'object', additionalProperties: false, required: ['paths'],
     properties: {
       paths: { type: 'array', items: string }, provider: string, model: string, format: string,
-      images: { type: 'array', items: reference },
+      images: { type: 'array', items: reference }, sizeRequest: string,
     },
   },
   render: (_args, value) => imageGenerateContent(value),
@@ -139,7 +146,11 @@ function createTool(ctx, current, recent, lifetime) {
   return {
     name: 'image_generate',
     description: 'Generate or edit images using the selected provider. Sends the prompt and reference images to the provider and saves results under generate/image in the local session workspace. Returns paths and available image references.',
-    parameters, output,
+    get parameters() {
+      const selected = current()
+      return toolParameters(imageProfile(selected?.provider.apiFormat, selected?.model ?? '', selected?.provider.baseUrl))
+    },
+    output,
     presentCall: args => ({ card: 'generic', title: `image_generate: ${truncate(String(args?.prompt ?? ''))}` }),
     presentResult: (_args, result) => ({ card: 'generic', content: result.content.filter(block => block.type === 'text') }),
     async execute(args, exec) {
@@ -147,13 +158,19 @@ function createTool(ctx, current, recent, lifetime) {
       signal.throwIfAborted()
       const selected = current()
       if (!selected) throw new Error('image_generate: disabled or no model selected in 设置 → DSH 工具箱 → 生图')
+      const { provider, model, runtime } = selected
+      const profile = imageProfile(provider.apiFormat, model, provider.baseUrl)
+      const quality = args?.quality === undefined ? runtime.defaultQuality ?? 'auto' : args.quality
+      const { properties } = toolParameters(profile)
       if (typeof args?.prompt !== 'string' || !args.prompt.trim()
-        || Object.keys(args).some(key => !Object.hasOwn(parameters.properties, key))
-        || (args.size !== undefined && !sizes.includes(args.size))
-        || (args.quality !== undefined && !qualities.includes(args.quality))) {
+        || Object.keys(args).some(key => !Object.hasOwn(properties, key))) {
         throw new Error('image_generate: invalid prompt or image options')
       }
-      const { provider, model } = selected
+      if (!profile.qualities.includes(quality)) {
+        throw new Error(`image_generate: choose quality from ${profile.qualities.join(', ')}`)
+      }
+      const rawSize = args.size === undefined ? runtime.defaultSize ?? '1024x1024' : args.size
+      const dimensions = resolveSize(profile, rawSize)
       validateBaseUrl(provider.baseUrl)
       const workspace = await outputWorkspace(ctx, exec, signal)
       const attachments = ctx.get('attachments')
@@ -161,11 +178,11 @@ function createTool(ctx, current, recent, lifetime) {
       const apiKey = await resolveApiKey(ctx, provider.apiKeyEnv, signal)
       signal.throwIfAborted()
       if (!current()) throw new Error('image_generate: disabled')
-      const images = await GENERATORS[provider.apiFormat]({ ...selected, args, signal, references, apiKey })
+      const images = await GENERATORS[provider.apiFormat]({ provider, model, args, signal, references, apiKey, dimensions, profile, quality })
       signal.throwIfAborted()
       if (!current()) throw new Error('image_generate: disabled')
       const value = await saveImages(workspace, images, attachments, recent, signal)
-      return { ...value, provider: provider.id, model, format: provider.apiFormat }
+      return { ...value, provider: provider.id, model, format: provider.apiFormat, sizeRequest: dimensions.request }
     },
   }
 }

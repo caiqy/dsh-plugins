@@ -52,7 +52,9 @@ async function check() {
       calls.push({ url, body: JSON.parse(init.body) })
       return Response.json({ data: [{ b64_json: png }] })
     }
-    const result = await call({ prompt: 'test' })
+    const result = await call({ prompt: 'test', size: '1232x832' })
+    assert.equal(calls[0].body.size, '1232x832')
+    assert.equal(result.sizeRequest, '1232x832')
     assert.equal((await fs.readFile(join(root, result.paths[0]))).toString('base64'), png)
     await call({ prompt: 'edit', referenceImages: result.images })
     assert.deepEqual(calls.map(row => row.url), ['https://example.invalid/v1/images/generations', 'https://example.invalid/v1/images/edits'])
@@ -87,15 +89,24 @@ async function check() {
       ...projectToolSchema(binding, false), output: binding.output.schema,
     })))
     let enabled = false
+    let apiFormat = 'openai-images'
     const dynamic = await ctx.plugin({
       inject: plugin.inject,
-      apply: child => plugin.apply(child, { ...plugin.Config(options), enabled: { get: () => enabled } }),
+      apply: child => plugin.apply(child, {
+        ...plugin.Config(options), enabled: { get: () => enabled },
+        providers: { get: () => [{ ...options.providers[0], apiFormat }] },
+      }),
     })
     const guidance = async () => (await ctx.systemPrompt.assemble()).sections.find(s => s.name === 'tool:image-gen')?.text
     assert.doesNotMatch(sdk(), /image_generate/)
     assert.equal(await guidance(), '')
     enabled = true
     assert.match(sdk(), /image_generate:/)
+    assert.match(sdk(), /size\?: string/)
+    assert.match(sdk(), /3840x2160/)
+    apiFormat = 'xai-images'
+    assert.match(sdk(), /xAI examples/)
+    assert.doesNotMatch(sdk(), /3840x2160/)
     assert.match(await guidance(), /image_generate/)
     enabled = false
     assert.doesNotMatch(sdk(), /image_generate/)

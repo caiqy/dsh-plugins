@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react'
+import { imageProfile, resolveSize, sizeGuide } from './options.js'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import {
@@ -22,6 +23,7 @@ const styles = `
 .tb-image option { background: Canvas; color: CanvasText; }
 .tb-image :is(button,select):enabled { cursor: pointer; }
 .tb-image button:enabled:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.tb-image button[aria-pressed=true] { border-color: var(--dsw-alias-state-business-primary); color: var(--dsw-alias-state-business-primary); }
 .tb-image :disabled { opacity: .6; }
 .tb-image :focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
 .tb-image .ig-save { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); border-color: transparent; }
@@ -55,6 +57,8 @@ function ImagePanel({ form, credentials, zh }: { form: ConfigForm<ImageConfig>; 
   const [draft, setDraft] = useState<Draft>()
   const [notice, setNotice] = useState<Notice>()
   const [busy, setBusy] = useState(false)
+  const sizeId = useId()
+  const [sizeTouched, setSizeTouched] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [keys, setKeys] = useState<Record<string, KeyInfo>>({})
   const [refresh, setRefresh] = useState(0)
@@ -81,9 +85,23 @@ function ImagePanel({ form, credentials, zh }: { form: ConfigForm<ImageConfig>; 
   const changes = draft && 'changes' in draft ? draft.changes : undefined
   const current = { ...config, ...changes }
   const options = providers.flatMap(p => p.models.map(m => ({
-    providerId: p.id, modelId: m.id, label: `${p.name || p.id} / ${m.name || m.id}`,
+    providerId: p.id, modelId: m.id, format: p.apiFormat, label: `${p.name || p.id} / ${m.name || m.id}`,
   })))
   const selected = options.findIndex(m => m.providerId === current.providerId && m.modelId === current.modelId)
+  const profile = imageProfile(options[selected]?.format, current.modelId ?? '', providers.find(p => p.id === current.providerId)?.baseUrl)
+  const size = current.defaultSize ?? '1024x1024'
+  const quality = current.defaultQuality ?? 'auto'
+  let dimensions: ReturnType<typeof resolveSize> | undefined
+  let sizeError: string | undefined
+  try { dimensions = resolveSize(profile, size, zh) }
+  catch (error) { sizeError = (error as Error).message }
+  const qualityError = !profile.qualities.includes(quality)
+  const qualityLabels: Record<string, string> = {
+    auto: t('自动', 'Auto'), low: t('低', 'Low'), medium: t('中', 'Medium'),
+    high: t('高', 'High'), xhigh: t('超高', 'Extra high'), max: t('最高', 'Maximum'),
+  }
+  const noQuality = profile.kind === 'hint' || profile.kind === 'gemini' || profile.kind === 'imagen'
+  const showError = (sizeTouched || !draft) && !!sizeError
   const disabled = busy || !snap.writable
   const stale = draft && !busy && draft.revision !== revision
   const messages: Record<Notice, string> = {
@@ -111,16 +129,22 @@ function ImagePanel({ form, credentials, zh }: { form: ConfigForm<ImageConfig>; 
   }
   function close(result?: Notice) {
     setDraft(undefined)
+    setSizeTouched(false)
     setDeleting(false)
     setNotice(result)
   }
   async function save(remove = false) {
     if (!draft || disabled || stale) return
+    if ('changes' in draft && (sizeError || qualityError) && (current.enabled || draft.changes.defaultSize !== undefined)) {
+      setSizeTouched(true)
+      return
+    }
     setBusy(true)
     try {
       let result: SaveResult
       if ('changes' in draft) {
-        result = await persistImageSettings(form, draft.revision, draft.changes)
+        const patch = draft.changes.defaultSize === undefined ? draft.changes : { ...draft.changes, defaultSize: dimensions?.size }
+        result = await persistImageSettings(form, draft.revision, patch)
       } else if (remove) {
         result = await persistImageSettings(form, draft.revision, catalogPatch(config, draft.provider.id))
       } else {
@@ -169,6 +193,7 @@ function ImagePanel({ form, credentials, zh }: { form: ConfigForm<ImageConfig>; 
         <label>{t('当前模型', 'Active model')}
           <select value={selected} disabled={locked || !options.length} onChange={e => {
             const row = options[Number(e.target.value)]
+            setSizeTouched(true)
             change({ providerId: row?.providerId ?? '', modelId: row?.modelId ?? '' })
           }}>
             <option value={-1}>{options.length ? t('未选择', 'Not selected') : t('请先添加供应商和模型', 'Add a provider and model first')}</option>
@@ -180,19 +205,31 @@ function ImagePanel({ form, credentials, zh }: { form: ConfigForm<ImageConfig>; 
         </span>}
         <div className="ig-grid">
           <label>{t('默认尺寸', 'Default size')}
-            <select disabled={locked} value={current.defaultSize} onChange={e => change({ defaultSize: e.target.value })}>
-              {['1024x1024', '1024x1536', '1536x1024', 'auto'].map(size => <option key={size} value={size}>
-                {size === 'auto' ? t('自动', 'Auto') : size.replace('x', ' × ')}
-              </option>)}
-            </select>
+            <input disabled={locked} value={size} spellCheck={false} aria-describedby={sizeId}
+              aria-invalid={showError || undefined} onBlur={() => setSizeTouched(true)}
+              onChange={e => { setSizeTouched(false); change({ defaultSize: e.target.value }) }} />
           </label>
           <label>{t('默认质量', 'Default quality')}
-            <select disabled={locked} value={current.defaultQuality} onChange={e => change({ defaultQuality: e.target.value })}>
-              <option value="auto">{t('自动', 'Auto')}</option><option value="low">{t('低', 'Low')}</option>
-              <option value="medium">{t('中', 'Medium')}</option><option value="high">{t('高', 'High')}</option>
+            <select disabled={locked || (noQuality && !qualityError)} value={quality} onChange={e => change({ defaultQuality: e.target.value })}>
+              {profile.qualities.map(q => <option key={q} value={q}>{qualityLabels[q] ?? q}</option>)}
+              {qualityError && <option value={quality} disabled>{qualityLabels[quality] ?? quality}</option>}
             </select>
           </label>
         </div>
+        <div className="ig-row" role="group" aria-label={t('推荐尺寸', 'Suggested sizes')}>
+          {['auto', ...profile.examples].map(example => <button key={example} type="button" disabled={locked}
+            aria-pressed={example === dimensions?.size} onClick={() => { setSizeTouched(false); change({ defaultSize: example }) }}>
+            {example === 'auto' ? t('自动', 'Auto') : example.replace('x', ' × ')}
+          </button>)}
+        </div>
+        <div id={sizeId} className="ig-note">
+          <span>{t('可输入宽x高或 auto。', 'Enter WIDTHxHEIGHT or auto. ')}{sizeGuide(profile, zh)}</span>
+          {dimensions?.aspectRatio && <span>{t('将请求：', 'Request: ')}{dimensions.request}</span>}
+          {showError && <span role="alert">{sizeError}</span>}
+        </div>
+        {qualityError ? <span role="alert">{t('此模型不支持原质量，请重新选择。', 'Choose a supported quality for this model.')}</span>
+          : noQuality ? <span className="ig-note">{t('此接口不发送质量参数。', 'Quality is not sent for this protocol.')}</span>
+            : profile.kind === 'grok' && <span className="ig-note">{t('xAI 的高质量按中等发送。', 'xAI maps high quality to medium.')}</span>}
         {changes && actions}
         {!draft && notice === 'saved' && <span role="status" className="ig-note">{messages.saved}</span>}
       </form>

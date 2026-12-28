@@ -84,7 +84,7 @@ async function mount(t, broken = new Set()) {
     await act(async () => { button.props.onClick() })
     if (role === 'tab') assert.equal(panel().props['aria-labelledby'], id)
   }
-  return { panel, click }
+  return { panel, click, forms }
 }
 
 test('built settings switch through all tabs and preserve a search draft', async t => {
@@ -100,6 +100,61 @@ test('built settings switch through all tabs and preserve a search draft', async
   assert.ok(panel().findAllByType('input').length)
   await click('搜索')
   assert.equal(model().props.value, 'unsaved')
+})
+
+test('image quality labels are localized without changing API values on model switches', async t => {
+  const { click, panel, forms } = await mount(t)
+  Object.assign(forms.get('image-gen').getSnapshot().value, {
+    providerId: 'o', modelId: 'gpt-image-2.6-sunburst', defaultQuality: 'max',
+    providers: [{ id: 'o', apiFormat: 'openai-images', models: [{ id: 'gpt-image-2.6-sunburst' }, { id: 'gpt-image-1' }] }],
+  })
+  await click('生图')
+  const quality = () => panel().findAllByType('select')[1]
+  const options = () => quality().findAllByType('option')
+  assert.deepEqual(options().map(n => [n.props.value, n.children[0]]), [
+    ['auto', '自动'], ['low', '低'], ['medium', '中'], ['high', '高'], ['xhigh', '超高'], ['max', '最高'],
+  ])
+  await act(async () => { panel().findAllByType('select')[0].props.onChange({ target: { value: '1' } }) })
+  assert.equal(quality().props.value, 'max')
+  assert.equal(options().at(-1).props.disabled, true)
+  assert.equal(options().at(-1).children[0], '最高')
+})
+
+test('image presets follow the draft model and custom size validation preserves user input', async t => {
+  const { click, panel, forms } = await mount(t)
+  const form = forms.get('image-gen')
+  const writes = []
+  form.mutate = async ops => { writes.push(ops); return true }
+  Object.assign(form.getSnapshot().value, { enabled: true, providerId: 'g', modelId: 'gemini-3-pro-image-preview',
+    defaultSize: '1024x1024', defaultQuality: 'auto', providers: [
+      { id: 'g', apiFormat: 'gemini-image', models: [{ id: 'gemini-3-pro-image-preview' }, { id: 'gemini-2.5-flash-image' }] },
+      { id: 'o', apiFormat: 'openai-images', models: [{ id: 'custom' }] },
+    ] })
+  await click('生图')
+  const input = () => panel().findAllByType('input').find(n => n.props['aria-describedby'])
+  const preset = () => panel().findAllByType('button').find(n => n.children[0] === '3840 × 2160')
+  const change = (node, value) => act(async () => { node.props.onChange({ target: { value } }) })
+  const submit = () => act(async () => { panel().findAllByType('form')[0].props.onSubmit({ preventDefault() {} }) })
+  await act(async () => { preset().props.onClick() })
+  assert.equal(input().props.value, '3840x2160')
+  assert.ok(panel().findAllByType('span').some(n => n.children.join('').includes('16:9 / 4K')))
+  await change(panel().findAllByType('select')[0], '1')
+  assert.equal(preset(), undefined)
+  assert.equal(input().props['aria-invalid'], true)
+  await submit()
+  assert.equal(writes.length, 0)
+  await change(panel().findAllByType('select')[0], '2')
+  await change(input(), '400x')
+  await submit()
+  assert.equal(input().props.value, '400x')
+  assert.equal(input().props['aria-invalid'], true)
+  assert.equal(writes.length, 0)
+  await change(input(), ' 1232 × 832 ')
+  await click('常用')
+  await click('生图')
+  assert.equal(input().props.value, ' 1232 × 832 ')
+  await submit()
+  assert.equal(writes[0].find(op => op.path[0] === 'defaultSize').value, '1232x832')
 })
 
 test('a failed search render leaves other tabs usable and can be retried locally', async t => {

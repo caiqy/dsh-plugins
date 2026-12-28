@@ -12,15 +12,6 @@ export const API_FORMATS = Object.freeze([
 
 export const IMAGE_MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
 const USER_AGENT = 'dsh-plugin-toolbox/image'
-const DEFAULT_SIZE = '1024x1024'
-const DEFAULT_QUALITY = 'auto'
-
-const SIZE_TO_ASPECT = {
-  '1024x1024': '1:1',
-  '1024x1536': '2:3',
-  '1536x1024': '3:2',
-  auto: 'auto',
-}
 
 const GROK_QUALITY = {
   low: 'low',
@@ -250,32 +241,15 @@ async function postJson(url, { apiKey, body, signal, googleHost }) {
   throw error
 }
 
-function sizeOf(args, runtime) {
-  return args.size ?? runtime.defaultSize ?? DEFAULT_SIZE
-}
-
-function qualityOf(args, runtime) {
-  return args.quality ?? runtime.defaultQuality ?? DEFAULT_QUALITY
-}
-
-function geminiAspect(size) {
-  const aspect = SIZE_TO_ASPECT[size] ?? '1:1'
-  return aspect === 'auto' ? '1:1' : aspect
-}
-
-function isImagenModel(model) {
-  return /imagen/i.test(model)
-}
-
 function geminiUrl(baseUrl, model, verb) {
   const b = trimSlash(baseUrl)
   const id = model.startsWith('models/') ? model.slice('models/'.length) : model
   return `${b}/models/${encodeURIComponent(id)}:${verb}`
 }
 
-async function generateOpenAiImages({ provider, model, args, runtime, apiKey, signal, references }) {
-  const size = sizeOf(args, runtime)
-  const quality = qualityOf(args, runtime)
+async function generateOpenAiImages({ provider, model, args, quality, apiKey, signal, references, dimensions, profile }) {
+  const { size } = dimensions
+  const { nativeGpt } = profile
   const editing = references !== undefined
   const url = joinEndpoint(provider.baseUrl, editing ? '/images/edits' : '/images/generations')
   const body = {
@@ -284,14 +258,14 @@ async function generateOpenAiImages({ provider, model, args, runtime, apiKey, si
     n: 1,
     ...size === 'auto' ? {} : { size },
     ...quality === 'auto' ? {} : { quality },
-    response_format: 'b64_json',
+    ...nativeGpt ? {} : { response_format: 'b64_json' },
     ...editing ? { images: references.map((image_url) => ({ image_url })) } : {},
   }
   let payload
   try {
     payload = await postJson(url, { apiKey, body, signal })
   } catch (error) {
-    if (!error.unsupportedFormat) throw error
+    if (nativeGpt || !error.unsupportedFormat) throw error
     signal.throwIfAborted()
     const { response_format: _omit, ...rest } = body
     payload = await postJson(url, { apiKey, body: rest, signal })
@@ -301,16 +275,15 @@ async function generateOpenAiImages({ provider, model, args, runtime, apiKey, si
   return materializeImages(raw, signal, provider.baseUrl)
 }
 
-async function generateXaiImages({ provider, model, args, runtime, apiKey, signal, references }) {
-  const size = sizeOf(args, runtime)
-  const quality = GROK_QUALITY[qualityOf(args, runtime)]
+async function generateXaiImages({ provider, model, args, quality: requested, apiKey, signal, references, dimensions }) {
+  const quality = GROK_QUALITY[requested]
   const editing = references !== undefined
   const url = joinEndpoint(provider.baseUrl, editing ? '/images/edits' : '/images/generations')
   const body = {
     model,
     prompt: args.prompt.trim(),
     response_format: 'b64_json',
-    ...size === undefined ? {} : { aspect_ratio: SIZE_TO_ASPECT[size] ?? '1:1' },
+    ...dimensions.aspectRatio && { aspect_ratio: dimensions.aspectRatio, resolution: dimensions.tier.toLowerCase() },
     ...quality === undefined ? {} : { quality },
     ...editing
       ? references.length === 1
@@ -324,10 +297,10 @@ async function generateXaiImages({ provider, model, args, runtime, apiKey, signa
   return materializeImages(raw, signal, provider.baseUrl)
 }
 
-async function generateGeminiImage({ provider, model, args, runtime, apiKey, signal, references }) {
-  const size = sizeOf(args, runtime)
+async function generateGeminiImage({ provider, model, args, apiKey, signal, references, dimensions, profile }) {
+  const { aspectRatio, tier } = dimensions
   const googleHost = new URL(provider.baseUrl).hostname === 'generativelanguage.googleapis.com'
-  if (isImagenModel(model)) {
+  if (profile.kind === 'imagen') {
     if (references) throw new Error('image_generate: Imagen predict does not accept reference images')
     const url = geminiUrl(provider.baseUrl, model, 'predict')
     const payload = await postJson(url, {
@@ -338,7 +311,8 @@ async function generateGeminiImage({ provider, model, args, runtime, apiKey, sig
         instances: [{ prompt: args.prompt.trim() }],
         parameters: {
           sampleCount: 1,
-          aspectRatio: geminiAspect(size),
+          ...aspectRatio && { aspectRatio },
+          ...tier && profile.maxTier > 1 && { sampleImageSize: tier },
         },
       },
     })
@@ -354,6 +328,8 @@ async function generateGeminiImage({ provider, model, args, runtime, apiKey, sig
       parts.push({ inline_data: { mime_type: decoded.mime, data: decoded.data.toString('base64') } })
     }
   }
+  const imageConfig = dimensions.imageSize ? { imageSize: dimensions.imageSize }
+    : aspectRatio ? { aspectRatio, ...(profile.maxTier > 1 || profile.small) && { imageSize: tier } } : undefined
   const url = geminiUrl(provider.baseUrl, model, 'generateContent')
   const payload = await postJson(url, {
     apiKey,
@@ -363,7 +339,7 @@ async function generateGeminiImage({ provider, model, args, runtime, apiKey, sig
       contents: [{ role: 'user', parts }],
       generationConfig: {
         responseModalities: ['TEXT', 'IMAGE'],
-        imageConfig: { aspectRatio: geminiAspect(size) },
+        ...imageConfig && { imageConfig },
       },
     },
   })
@@ -373,12 +349,13 @@ async function generateGeminiImage({ provider, model, args, runtime, apiKey, sig
   return materializeImages(raw, signal, provider.baseUrl)
 }
 
-async function generateChatImage({ provider, model, args, runtime, apiKey, signal, references }) {
+async function generateChatImage({ provider, model, args, apiKey, signal, references, dimensions }) {
   const url = joinEndpoint(provider.baseUrl, '/chat/completions')
+  const prompt = args.prompt.trim() + (dimensions.size === 'auto' ? '' : `\nRequested image size: ${dimensions.size} pixels.`)
   let content
-  if (references === undefined) content = args.prompt.trim()
+  if (references === undefined) content = prompt
   else {
-    content = [{ type: 'text', text: args.prompt.trim() }]
+    content = [{ type: 'text', text: prompt }]
     for (const image_url of references) content.push({ type: 'image_url', image_url: { url: image_url } })
   }
   const payload = await postJson(url, {

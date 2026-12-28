@@ -4,6 +4,10 @@
 
 ## 当前功能
 
+### 0.8.0 升级说明
+
+生图和编辑可自定义 `size`。工具声明和设置页会根据当前模型推荐尺寸；仅支持分档的接口会显示实际请求的比例和分辨率。升级后请核对默认尺寸是否适用于当前模型，详见[生图与编辑](#5-生图与编辑)。
+
 ### 0.7.1 升级说明
 
 修复 DSH 0.4 上打开搜索、生图设置时的白屏。单个标签渲染失败时可在该页重试，不影响其他标签。
@@ -91,12 +95,27 @@ inspect(await tools.session_read({ sessionId, view: 'user', cursor: 'start', lim
 2. 打开「启用生图」，选择一个「当前模型」，设置默认尺寸和质量，保存。没有有效模型或关闭后不提供 `image_generate`；移除当前模型不会自动切换到另一个付费模型。
 3. 在可写的本地工作区提出生成或编辑请求。编辑时用 `read_image` 或上次生成结果中的完整附件引用，按顺序传 1–5 张 `referenceImages`。提示词和参考图会发送给所选供应商，可能产生费用。结果原图写入当前会话的 `generate/image/`，对话中显示路径与可放大的缩略图。
 
-| API 格式 | Base URL 示例 | 行为 |
-| --- | --- | --- |
-| OpenAI Images | `https://api.openai.com/v1` | 生成和编辑分别请求 `/images/generations`、`/images/edits`；网关拒绝 `response_format` 时去掉该字段重试一次。 |
-| xAI Images | `https://api.x.ai/v1` | 使用宽高比，`high` 映射为 `medium`，自动质量不下发。 |
-| Gemini / Imagen | `https://generativelanguage.googleapis.com/v1beta` | Gemini 支持参考图；Imagen 走 `:predict`，不接受参考图。 |
-| OpenAI Chat Completions | 兼容网关的 `/v1` 地址 | 通过 `/chat/completions` 发送文字和可选参考图，需网关能返回图片。 |
+**尺寸建议不是白名单。** 设置页可点选当前模型的建议，也可直接输入 `宽x高`（每边 1–5 位正整数，接受 `x`、`X` 或 `×`）。AI 仍只需传一个 `size`，省略时读取已保存的默认尺寸（初始 `1024x1024`），显式 `auto` 则不指定尺寸。`quality` 独立控制质量，不等于分辨率。
+
+```js
+await tools.image_generate({ prompt: '海边日落，全景摄影', size: '3840x2160' })
+```
+
+接口地址示例：OpenAI `https://api.openai.com/v1`、xAI `https://api.x.ai/v1`、Google `https://generativelanguage.googleapis.com/v1beta`，Chat 使用兼容网关的 `/v1` 地址。
+
+建议来自当前 API 格式和模型 ID，不会联网试探或列出供应商的所有模型。换模型后检查原默认值，尤其是 Imagen 不支持原先的 2:3、3:2。工具返回的 `sizeRequest` 是发出的请求（如 `3840x2160 → 16:9 / 4K`），不是成图测量结果。网关可能忽略或拒绝参数，请以下载的原图为准。
+
+| API 格式与模型 | `size` 的处理方式 |
+| --- | --- |
+| [OpenAI Images：GPT Image 2、2.5/2.6 Sunburst 和 Flare](https://developers.openai.com/api/reference/resources/images/methods/generate.md) | 生成 `/images/generations` 和[编辑](https://developers.openai.com/api/reference/resources/images/methods/edit.md) `/images/edits` 都按像素提交。直连 `api.openai.com` 时，宽高须为 16 的倍数，最长边 ≤ 3840，长短边比 ≤ 3，总像素 655,360–8,294,400。`3840x2160` 合规，`1920x1080` 不合规，可选 `2560x1440`。2.5/2.6 还可选 `xhigh` 和 `max`。 |
+| OpenAI Images：[旧模型](https://github.com/openai/openai-node/blob/v6.20.0/src/resources/images.ts)与兼容网关 | GPT Image 1 系列建议 `1024x1024`、`1536x1024`、`1024x1536`；DALL·E 2/3 仅保留旧尺寸建议，不代表服务仍可用。网关按像素透传，不因模型别名强制套用官方限制。直连 GPT Image 不发 `response_format`，兼容网关明确拒绝该字段时仅去掉该字段重试一次。 |
+| [xAI Images](https://docs.grok.com/developers/model-capabilities/images/generation.md) | 生成及编辑使用 `aspect_ratio` 和 `resolution`。按生成指南提供 `1k`、`2k`，不把 4K 降成 2K；[REST 枚举](https://docs.grok.com/developers/rest-api-reference/inference/images.md)另列 `1.5k`，本适配不自动选择它。`high` 沿用 `medium` 映射，自动质量不下发。 |
+| Gemini：[Nano Banana 3](https://docs.cloud.google.com/gemini/platform/models/capabilities/image-generation.md.txt) | `gemini-nano-banana-3` 在 262,144–4,194,304 像素、比例 1:8–8:1 内直接发 `imageSize: "宽x高"`，不同时发 `aspectRatio`。更大请求按比例和档位提交。官方另有 8K；插件保留单图和响应大小限制，最高请求 4K 档。 |
+| Gemini：[其他 Nano Banana 型号](https://firebase.google.com/docs/ai-logic/generate-images-gemini.md) | `:generateContent` 支持参考图。3 Pro Image、3.1 Flash Image、Nano Banana 2.1 支持 `1K/2K/4K`；3.1 Flash Image 和 Flash-Lite Image 可用 `512` 档，Lite 最高 1K。2.5 Flash Image 和未知别名只发比例，按 1K 处理。Gemini 和 Imagen 不发 `quality`。 |
+| Gemini：[Imagen](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/models/imagen/4-0-generate.md) | 旧 `:predict` 接口不接受参考图。Imagen 4 标准版和 Ultra 通过 [`sampleImageSize`](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/model-reference/imagen-api.md) 请求 1K/2K，Fast 按 1K 处理。比例仅 1:1、4:3、3:4、16:9、9:16。 |
+| [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create.md) | `/chat/completions` 没有通用生图尺寸字段。非 `auto` 仅在提示词末尾追加尺寸意图，不发 `size` 或 `quality`，需网关本身能返回图片。 |
+
+**分档规则是插件的换算约定，不是供应商的像素承诺。** Gemini 按面积选档：支持 `512` 时不超过 512² 用该档，之后以 1536×1024、3072×2048、4096² 为 1K、2K、4K 的上界；xAI 和 Imagen 按最长边 ≤1536、≤3072 对应 1K、2K。比例按接口支持列表匹配，容许约 2% 的取整偏差，Imagen 官方像素表单独映射。不支持的比例或超过档位上限会在调用前报错，不改成方图，不自动尝试其他收费型号。
 
 仅接受 HTTPS 或本机回环 HTTP 生图接口；不跟随重定向。跨源图片下载限默认端口的公网 HTTPS 域名（IPv4），不携带接口密钥。单图上限 20 MiB，每次响应最多 48 MiB、10 张图。优先使用会话附件预览；旧文件预览接口只接受已认证的本机所有者，并限制到已知工作区内符合生成规则的文件。
 

@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { apply, Config } from '../src/image/index.js'
+import { imageProfile, resolveSize } from '../src/image/options.js'
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 const bytes = Buffer.from(png, 'base64')
@@ -121,6 +122,8 @@ test('xAI, Gemini, Imagen and Chat use their own formats, headers and actual ima
   assert.equal(requests[1].headers.authorization, undefined)
   assert.equal(requests[1].body.contents[0].parts[1].inline_data.data, png)
   config.modelId = 'imagen'
+  await assert.rejects(run(), /ratios/) // legacy 2:3 is not an Imagen ratio
+  config.defaultSize = '1024x1024'
   await run()
   assert.match(requests[2].url, /imagen:predict$/)
   await assert.rejects(run({ referenceImages: [image] }), /Imagen/)
@@ -128,6 +131,151 @@ test('xAI, Gemini, Imagen and Chat use their own formats, headers and actual ima
   provider.baseUrl = 'http://127.0.0.1:8317/v1'
   await run({ referenceImages: [image] })
   assert.equal(requests[3].body.messages[0].content[1].image_url.url, dataUrl)
+})
+
+function choose(f, format, id) {
+  f.provider.apiFormat = format
+  f.provider.models = [{ id, name: 'ignored' }]
+  f.config.modelId = id
+}
+
+test('custom sizes are suggestions, not a schema enum; snapshots and gateways keep their own limits', async t => {
+  const f = fixture(t)
+  const { tool, run, requests, provider, config } = f
+  const size = () => tool.parameters.properties.size
+  assert.equal(size().type, 'string')
+  assert.equal(size().enum, undefined)
+  choose(f, 'openai-images', 'gpt-image-1.5')
+  assert.doesNotMatch(size().description, /3840/)
+  await run({ size: ' 1216 × 832 ' })
+  assert.equal(requests[0].body.size, '1216x832')
+  choose(f, 'openai-images', 'openai/gpt-image-2-2026-04-21')
+  assert.match(size().description, /3840x2160/)
+  config.defaultSize = '4096x4096'
+  await run({ referenceImages: [image] })
+  assert.equal(requests[1].body.size, '4096x4096')
+  await run({ size: 'auto', quality: 'auto' })
+  assert.equal('size' in requests[2].body, false)
+  assert.equal('quality' in requests[2].body, false)
+  provider.baseUrl = 'https://api.openai.com/v1'
+  choose(f, 'openai-images', 'gpt-image-2.6-flare')
+  assert.ok(tool.parameters.properties.quality.enum.includes('xhigh'))
+  await assert.rejects(run(), /multiples/)
+  for (const value of ['1600x901', '3840x1024', '768x768', '3072x3072']) {
+    await assert.rejects(run({ size: value }), /multiples/)
+  }
+  const result = await run({ size: '3840X2160', quality: 'xhigh' })
+  assert.deepEqual(requests[3].body, { model: config.modelId, prompt: 'test', n: 1, size: '3840x2160', quality: 'xhigh' })
+  assert.equal(result.sizeRequest, '3840x2160')
+  assert.equal(result.images[0].width, 1) // requested is not measured output
+  choose(f, 'openai-images', 'dall-e-3')
+  assert.match(size().description, /1792x1024/)
+  await assert.rejects(run({ quality: 'max' }), /quality/)
+  assert.equal(requests.length, 4)
+})
+
+test('invalid dimensions and defaults fail before secrets, attachments or transport', async t => {
+  const { run, config, requests, ctx } = fixture(t)
+  ctx.attachments.readImage = () => assert.fail('no attachment expected')
+  for (const size of [null, false, 42, [], {}, '', '4K', '-1x1', '0x1', '1x0', '1.2x3', '1024x1024\nextra', '123456x7']) {
+    await assert.rejects(run({ size, referenceImages: [image] }), /WIDTHxHEIGHT/)
+  }
+  config.defaultSize = 'invalid'
+  await assert.rejects(run(), /WIDTHxHEIGHT/)
+  assert.equal(requests.length, 0)
+  assert.equal(ctx.credential, undefined)
+  await run({ size: 'auto' })
+  assert.equal(requests.length, 1)
+})
+
+test('Gemini tiers track live selection, keep edits and omit config for auto', async t => {
+  const f = fixture(t, () => Response.json({ candidates: [{ content: { parts: [{ inlineData: { data: png } }] } }] }))
+  const { run, requests, tool } = f
+  choose(f, 'gemini-image', 'models/gemini-3-pro-image-preview')
+  assert.match(tool.parameters.properties.size.description, /4K/)
+  const result = await run({ size: '3840x2160', referenceImages: [image] })
+  assert.equal(result.sizeRequest, '3840x2160 → 16:9 / 4K')
+  assert.match(tool.output.render({}, result)[0].text, /16:9 \/ 4K/)
+  const config = i => requests[i].body.generationConfig.imageConfig
+  assert.deepEqual(config(0), { aspectRatio: '16:9', imageSize: '4K' })
+  assert.ok(requests[0].body.contents[0].parts[1].inline_data)
+  await run({ size: '1080x1920' })
+  assert.deepEqual(config(1), { aspectRatio: '9:16', imageSize: '2K' })
+  await run({ size: 'auto' })
+  assert.equal(config(2), undefined)
+  await assert.rejects(run({ size: '3000x1000' }), /ratios/)
+  choose(f, 'gemini-image', 'gemini-3.1-flash-image-preview')
+  await run({ size: '4000x1000' })
+  assert.deepEqual(config(3), { aspectRatio: '4:1', imageSize: '2K' })
+  choose(f, 'gemini-image', 'gemini-2.5-flash-image')
+  assert.doesNotMatch(tool.parameters.properties.size.description, /4K/)
+  await assert.rejects(run({ size: '3840x2160' }), /1K/)
+  await run({ size: '1376x768' })
+  assert.deepEqual(config(4), { aspectRatio: '16:9' })
+  assert.equal(requests.length, 5)
+})
+
+test('Imagen uses its own output grid and does not promote Fast to 2K', async t => {
+  const f = fixture(t, () => Response.json({ predictions: [{ bytesBase64Encoded: png }] }))
+  choose(f, 'gemini-image', 'imagen-4.0-ultra-generate-001')
+  await f.run({ size: '2816x1536' })
+  assert.deepEqual(f.requests[0].body.parameters, { sampleCount: 1, aspectRatio: '16:9', sampleImageSize: '2K' })
+  choose(f, 'gemini-image', 'imagen-4.0-fast-generate-001')
+  await assert.rejects(f.run({ size: '2048x2048' }), /1K/)
+  await f.run({ size: '896x1280' })
+  assert.deepEqual(f.requests[1].body.parameters, { sampleCount: 1, aspectRatio: '3:4' })
+})
+
+test('xAI rejects unsupported tiers and shapes; Chat uses only a prompt hint', async t => {
+  const f = fixture(t)
+  choose(f, 'xai-images', 'grok-imagine-image-2.0')
+  await assert.rejects(f.run({ size: '3840x2160' }), /2K/)
+  await assert.rejects(f.run({ size: '1600x400' }), /ratios/)
+  await f.run({ size: '2560x1440', referenceImages: [image] })
+  assert.equal(f.requests[0].body.aspect_ratio, '16:9')
+  assert.equal(f.requests[0].body.resolution, '2k')
+  await f.run({ size: 'auto' })
+  assert.equal('aspect_ratio' in f.requests[1].body, false)
+  assert.equal('resolution' in f.requests[1].body, false)
+  choose(f, 'openai-chat-image', 'custom')
+  const result = await f.run({ size: '1234x567', referenceImages: [image] })
+  assert.match(result.sizeRequest, /prompt hint/)
+  assert.match(f.requests[2].body.messages[0].content[0].text, /1234x567/)
+  assert.equal('size' in f.requests[2].body, false)
+  await f.run({ size: 'auto' })
+  assert.equal(f.requests[3].body.messages[0].content, 'test')
+})
+
+test('all suggested sizes pass the same checks as custom inputs', () => {
+  const cases = {
+    'openai-images': ['gpt-image-1', 'gpt-image-2', 'gpt-image-2.5-sunburst', 'gpt-image-2.6-flare', 'dall-e-2', 'dall-e-3', 'other'],
+    'openai-chat-image': ['custom'], 'xai-images': ['grok-imagine-image-2.0'],
+    'gemini-image': ['gemini-2.5-flash-image', 'gemini-3.1-flash-image', 'gemini-3.1-flash-lite-image',
+      'gemini-3-pro-image', 'gemini-nano-banana-2.1', 'gemini-nano-banana-3', 'imagen-4.0-generate-001', 'imagen-4.0-fast-generate-001'],
+  }
+  for (const [format, ids] of Object.entries(cases)) {
+    for (const id of ids) {
+      const profile = imageProfile(format, id, 'https://api.openai.com/v1')
+      for (const size of profile.examples) assert.equal(resolveSize(profile, size).size, size, `${id}: ${size}`)
+    }
+  }
+})
+
+test('Nano Banana 3 custom dimensions exclude aspectRatio; tier-only models select the matching area', async t => {
+  const f = fixture(t, () => Response.json({ candidates: [{ content: { parts: [{ inlineData: { data: png } }] } }] }))
+  const submit = async (id, size) => {
+    choose(f, 'gemini-image', id)
+    await f.run({ size })
+    return f.requests.at(-1).body.generationConfig.imageConfig
+  }
+  assert.deepEqual(await submit('gemini-nano-banana-3', '1570x913'), { imageSize: '1570x913' })
+  assert.deepEqual(await submit('gemini-nano-banana-3', '3840x2160'), { imageSize: '4K', aspectRatio: '16:9' })
+  await assert.rejects(f.run({ size: '256x256' }), /262144/)
+  await assert.rejects(f.run({ size: '8192x8192' }), /4K/)
+  assert.deepEqual(await submit('gemini-nano-banana-2.1', '8192x2048'), { imageSize: '4K', aspectRatio: '4:1' })
+  assert.deepEqual(await submit('gemini-3.1-flash-image', '512x512'), { imageSize: '512', aspectRatio: '1:1' })
+  assert.deepEqual(await submit('gemini-3.1-flash-lite-image', '512x512'), { imageSize: '512', aspectRatio: '1:1' })
+  await assert.rejects(f.run({ size: '1920x1080' }), /1K/)
 })
 
 test('malformed references, request rejection, secret handling and read-only mode', async t => {
