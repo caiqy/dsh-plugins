@@ -14,8 +14,8 @@ https://raw.githubusercontent.com/caiqy/dsh-plugins/main/index.json
 
 | 插件 | npm 包 | 版本 |
 | --- | --- | --- |
-| DSH 工具箱 | `@caiqy/dsh-plugin-toolbox` | `0.7.1` |
-| 子智能体注册表 | `@caiqy/dsh-subagent-registry` | `0.17.0-dsh.10` |
+| DSH 工具箱 | `@caiqy/dsh-plugin-toolbox` | `0.8.0` |
+| 子智能体注册表 | `@caiqy/dsh-subagent-registry` | `0.17.0-dsh.11` |
 
 独立 Web Search 已从市场下架，npm 历史包保留，DSH 0.4 用户请迁移到[工具箱搜索](packages/dsh-plugin-toolbox/README.md#从独立插件迁移)。BrowserSkill 增强版已下架，保留[历史发布记录](artifacts/browserskill-upstream-041/release-0.4.1-dsh.2/RELEASE.md)。
 
