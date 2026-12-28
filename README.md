@@ -69,7 +69,7 @@ pnpm test             # 全部冒烟测试（node --test，无框架）
 
 ## DSH 工具箱
 
-[DSH 工具箱](packages/dsh-plugin-toolbox/README.md)（`@caiqy/dsh-plugin-toolbox`）在设置中增加独立菜单，0.5.0 面向 DSH `^0.3.0-rc.5`，提供 PTC 工具描述精简、参数防复读与可配置自动重试，以及 Windows Desktop 重启。可选的 `session_read` 支持按 ID 只读查询会话，包括已归档会话；跨工作区需要完全访问权限。设置自动保存。
+[DSH 工具箱](packages/dsh-plugin-toolbox/README.md)（`@caiqy/dsh-plugin-toolbox`）源码版 0.7.1 面向 DSH `^0.4.0-rc.1`，设置分为「常用 / 搜索 / 生图」。常用包含 PTC 参数防复读和限次重试、Windows Desktop 重启、按 ID 只读查询会话（跨工作区需要完全访问权限）。搜索提供 OpenAI Alpha Search；生图支持多供应商、参考图编辑和会话预览。升级前请[停用同名独立插件并核对配置](packages/dsh-plugin-toolbox/README.md#从独立插件迁移)。
 
 ```sh
 pnpm --filter @caiqy/dsh-plugin-toolbox typecheck

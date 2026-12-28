@@ -10,14 +10,13 @@ export const name = 'toolbox'
 type RetryLimit = typeof retryChoices[number]
 
 export const Config: z<
-  { sessionRead?: boolean; ptcGuard?: GuardMode; ptcMaxRetries?: RetryLimit; ptcPrompt?: boolean; allowForceRestart?: boolean },
-  { sessionRead: Volatile<boolean>; ptcGuard: Volatile<GuardMode>; ptcMaxRetries: Volatile<RetryLimit>; ptcPrompt: Volatile<boolean>; allowForceRestart: Volatile<boolean> }
+  { sessionRead?: boolean; ptcGuard?: GuardMode; ptcMaxRetries?: RetryLimit; allowForceRestart?: boolean },
+  { sessionRead: Volatile<boolean>; ptcGuard: Volatile<GuardMode>; ptcMaxRetries: Volatile<RetryLimit>; allowForceRestart: Volatile<boolean> }
 > = z.object({
   sessionRead: z.boolean().default(false).volatile(),
   // Old trial profiles may still store observe. Like off, it never wraps a stream.
   ptcGuard: z.union([z.const('off'), z.const('observe'), z.const('stop'), z.const('retry')]).default('off').volatile(),
   ptcMaxRetries: z.union(retryChoices.map(value => z.const(value))).default(defaultRetries).volatile(),
-  ptcPrompt: z.boolean().default(false).volatile(),
   allowForceRestart: z.boolean().default(false).volatile(),
 })
 
@@ -39,8 +38,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
   const profile = ctx.get('profileContext') as { dir: string; installAnchor: string } | undefined
   const root = restartRoot(profile?.dir)
   installSessionRead(ctx, () => config.sessionRead.get())
-  installPtc(ctx, () => config.ptcGuard.get(), () => config.ptcPrompt.get(), loopApi(profile?.installAnchor),
-    () => config.ptcMaxRetries.get())
+  installPtc(ctx, () => config.ptcGuard.get(), loopApi(profile?.installAnchor), () => config.ptcMaxRetries.get())
 
   // Register the restart API endpoint once the connection service becomes available
   ctx.inject?.(['connection'], (connCtx: Context) => {

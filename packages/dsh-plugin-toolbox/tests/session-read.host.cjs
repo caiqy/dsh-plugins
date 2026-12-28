@@ -27,7 +27,8 @@ async function check() {
       const data = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'hello' }] })
       await writer.append([{ seq: 0, time: Date.now(), type: 'user/message', data, surfaceOp: 'append' }])
     } finally { await writer.close() }
-    ctx.provide('workspaceRegistry', { list: () => [{ id: 'ws', getSessionHeaders: () => [header] }], archivedSessionIds: [sessionId] })
+    const space = { id: 'ws', getSessionHeaders: () => [header] }
+    ctx.provide('workspaceRegistry', { resolveBySession: id => id === sessionId ? space : undefined, archivedSessionIds: [sessionId] })
     ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'danger-full-access' }) })
     const fiber = await ctx.plugin(plugin, { sessionRead: true })
     const tool = ctx.tools.get('session_read')

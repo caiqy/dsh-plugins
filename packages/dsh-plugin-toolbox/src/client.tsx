@@ -1,6 +1,8 @@
 import { defaultRetries, retryChoices } from './ptc-guard.js'
 import type { GuardMode } from './ptc-stream.js'
-import { useEffect, useState, type ReactNode } from 'react'
+import { Component, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { SearchSettings } from './search/client.js'
+import { ImageSettings, installImageView } from './image/client.js'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -10,13 +12,12 @@ import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client
 import { Switch, Button, MenuItemButton, Modal, Tooltip, IconQuestionOutlineRegular, IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { zh, en } from './labels.js'
 
-export const inject = ['slots', 'configForms', 'locale']
+export const inject = ['slots', 'configForms', 'locale', 'remote', 'remote:credentials']
 
 interface ToolboxConfig {
   sessionRead: boolean
   ptcGuard: GuardMode
   ptcMaxRetries: number
-  ptcPrompt: boolean
   allowForceRestart: boolean
 }
 
@@ -45,6 +46,7 @@ interface RestartState {
 }
 
 interface ToolboxFace {
+  ctx: Context
   hooks: { toolbox: ConfigForm<ToolboxConfig>; restart: SnapshotStore<RestartState> }
   setSetting<K extends keyof ToolboxConfig>(key: K, value: ToolboxConfig[K]): Promise<boolean>
   requestRestart(): void
@@ -74,7 +76,85 @@ function SettingRow({ label, hint, help, children }: { label: string; hint: stri
   )
 }
 
-function ToolboxPage({ useToolbox, useRestart, setSetting, requestRestart, t }: PageProps) {
+const tabs = ['general', 'search', 'image'] as const
+type Tab = typeof tabs[number]
+
+// Keep the tab bar and other drafts mounted if a panel fails. Never display raw service errors.
+class PanelBoundary extends Component<{ zh: boolean; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+
+  static getDerivedStateFromError() { return { failed: true } }
+
+  render() {
+    if (!this.state.failed) return this.props.children
+    const { zh } = this.props
+    return (
+      <>
+        <p role="alert">{zh ? '此页设置加载失败，请重试或切换到其他标签。' : 'Could not load these settings. Try again or switch tabs.'}</p>
+        <Button variant="outline" size="sm" onClick={() => this.setState({ failed: false })}>
+          {zh ? '重试' : 'Retry'}
+        </Button>
+      </>
+    )
+  }
+}
+
+function ToolboxPage(props: PageProps) {
+  const { ctx, t } = props
+  const zh = t('general') === '常用'
+  const id = useId()
+  const buttons = useRef<(HTMLButtonElement | null)[]>([])
+  const [active, setActive] = useState<Tab>('general')
+  // Only read credential status on first visit. Keep drafts alive across tab changes.
+  const [visited, setVisited] = useState<Set<Tab>>(() => new Set(['general']))
+  function select(tab: Tab) {
+    if (!visited.has(tab)) setVisited(previous => new Set(previous).add(tab))
+    setActive(tab)
+  }
+  return (
+    <section className="dsh-toolbox" lang={zh ? 'zh-Hans' : 'en'} aria-labelledby={`${id}-title`}>
+      <style>{`
+        .dsh-toolbox { font-size: 14px; line-height: 1.5; color: var(--dsw-alias-label-primary); min-width: 0; }
+        .dsh-toolbox > h2 { font-size: 18px; font-weight: 600; margin: 0 0 12px; }
+        .toolbox-tabs { display: flex; gap: 16px; border-bottom: 1px solid var(--dsw-alias-border-l1); margin-bottom: 20px; overflow-x: auto; }
+        .toolbox-tabs button { cursor: pointer; background: none; border: 0; padding: 0 4px; min-width: max-content; min-height: 40px; font: inherit; color: var(--dsw-alias-label-secondary); border-bottom: 2px solid transparent; }
+        .toolbox-tabs button:hover, .toolbox-tabs button[aria-selected=true] { color: var(--dsw-alias-label-primary); }
+        .toolbox-tabs button[aria-selected=true] { border-color: currentColor; font-weight: 500; }
+        .toolbox-tabs button:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, currentColor); outline-offset: -3px; }
+        .dsh-toolbox > [role=tabpanel][hidden] { display: none; }
+        @media (pointer: coarse) { .toolbox-tabs button { min-height: 44px; min-width: 44px; } }
+      `}</style>
+      <h2 id={`${id}-title`}>{t('title')}</h2>
+      <div role="tablist" className="toolbox-tabs" aria-labelledby={`${id}-title`}>
+        {tabs.map((tab, index) => (
+          <button type="button" role="tab" key={tab} id={`${id}-${tab}`} aria-controls={`${id}-${tab}-panel`}
+            ref={button => { buttons.current[index] = button }} aria-selected={active === tab} tabIndex={active === tab ? 0 : -1}
+            onClick={() => select(tab)} onKeyDown={event => {
+              const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+                : event.key === 'ArrowRight' ? (index + 1) % tabs.length
+                  : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : -1
+              if (next < 0) return
+              event.preventDefault()
+              select(tabs[next]!)
+              buttons.current[next]?.focus()
+            }}>{t(tab)}</button>
+        ))}
+      </div>
+      {tabs.map(tab => (
+        <div role="tabpanel" key={tab} id={`${id}-${tab}-panel`} aria-labelledby={`${id}-${tab}`} hidden={active !== tab}>
+          {visited.has(tab) && (
+            <PanelBoundary zh={zh}>
+              {tab === 'general' ? <GeneralSettings {...props} />
+                : tab === 'search' ? <SearchSettings ctx={ctx} zh={zh} /> : <ImageSettings ctx={ctx} zh={zh} />}
+            </PanelBoundary>
+          )}
+        </div>
+      ))}
+    </section>
+  )
+}
+
+function GeneralSettings({ useToolbox, useRestart, setSetting, requestRestart, t }: PageProps) {
   const host = useToolbox(value => value)
   const restarting = useRestart(value => value.busy)
   const [feedback, setFeedback] = useState<'saving' | 'failed'>()
@@ -94,13 +174,11 @@ function ToolboxPage({ useToolbox, useRestart, setSetting, requestRestart, t }: 
   }
 
   return (
-    <section className="dsh-toolbox" aria-labelledby="dsh-toolbox-title" aria-busy={saving || restarting}>
+    <div className="toolbox-general" aria-busy={saving || restarting}>
       <style>{`
-        .dsh-toolbox { font-size: 14px; line-height: 1.5; color: var(--dsw-alias-label-primary); }
-        .dsh-toolbox h2 { font-size: 18px; font-weight: 600; margin: 0 0 22px; }
-        .dsh-toolbox h3, .dsh-toolbox p { font-size: 13px; color: var(--dsw-alias-label-secondary); margin: 0 0 6px; }
-        .dsh-toolbox h3 { font-weight: 500; }
-        .dsh-toolbox section + section { border-top: 1px solid var(--dsw-alias-border-l1); margin-top: 14px; padding-top: 20px; }
+        .toolbox-general p { font-size: 13px; color: var(--dsw-alias-label-secondary); margin: 4px 0; }
+        .toolbox-general h3 { font-size: 14px; font-weight: 500; margin: 0 0 4px; }
+        .toolbox-general section + section { border-top: 1px solid var(--dsw-alias-border-l1); margin-top: 12px; padding-top: 16px; }
         .dsh-toolbox .toolbox-row { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; padding: 9px 0; }
         .dsh-toolbox .toolbox-label { display: inline-flex; align-items: center; min-height: 30px; }
         .dsh-toolbox .toolbox-limit { padding-top: 0; font-size: 13px; gap: 10px; }
@@ -118,15 +196,10 @@ function ToolboxPage({ useToolbox, useRestart, setSetting, requestRestart, t }: 
         .dsh-toolbox .toolbox-modes input:disabled + span { opacity: .5; }
         @media (forced-colors: active) { .dsh-toolbox .toolbox-modes input:checked + span { box-shadow: none; text-decoration: underline; } }
       `}</style>
-      <h2 id="dsh-toolbox-title">{t('title')}</h2>
       {available ? (
         <>
           <section aria-label={t('ptcGroup')}>
             <h3>{t('ptcGroup')}</h3>
-            <SettingRow label={t('ptcPrompt')} hint={t('ptcPromptHint')} help={t('help')}>
-              <Switch label={t('ptcPrompt')} checked={host.value?.ptcPrompt ?? false} disabled={disabled}
-                onChange={value => void change('ptcPrompt', value)} />
-            </SettingRow>
             <SettingRow label={t('ptcTitle')} hint={t('ptcHint')} help={t('help')}>
               <div className="toolbox-modes" role="radiogroup" aria-label={t('ptcTitle')}>
                 {(['off', 'stop', 'retry'] as const).map(option => (
@@ -177,7 +250,7 @@ function ToolboxPage({ useToolbox, useRestart, setSetting, requestRestart, t }: 
       ) : (
         <p role="status">{t(host.status === 'loading' ? 'loading' : 'unavailable')}</p>
       )}
-    </section>
+    </div>
   )
 }
 
@@ -253,9 +326,11 @@ function RestartDialog({ useToolbox, useRestart, closeRestart, confirmRestart, o
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register('dsh-toolbox', { zh, en }), 'toolbox: dictionaries')
   const t = ctx.locale.bind('dsh-toolbox')
+  installImageView(ctx)
   const form = ctx.configForms.get<ToolboxConfig>('toolbox')
   const restart = createSnapshotStore<RestartState>({ open: false, busy: false, message: null, error: null })
   const face: ToolboxFace = {
+    ctx,
     hooks: { toolbox: form, restart },
     setSetting: (key, value) => form.set(key, value),
     requestRestart: () => {

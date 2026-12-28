@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | [packages/dsh-plugin-example/](packages/dsh-plugin-example/) | 最小插件模板；从 [src/index.ts](packages/dsh-plugin-example/src/index.ts) 和 [冒烟测试](packages/dsh-plugin-example/test/smoke.test.mjs) 开始 | 根 workspace，普通目录 |
 | [packages/dsh-plugin-web-search/](packages/dsh-plugin-web-search/) | 替换宿主搜索 provider，含配置 UI；先读 [README](packages/dsh-plugin-web-search/README.md) | 根 workspace，普通目录 |
-| [packages/dsh-plugin-toolbox/](packages/dsh-plugin-toolbox/) | DSH 工具箱；设置菜单与逐项功能开关，提供按 ID 只读查询会话、PTC 工具描述精简、参数防复读和 Windows Desktop 重启；先读 [README](packages/dsh-plugin-toolbox/README.md) | 根 workspace，普通目录 |
+| [packages/dsh-plugin-toolbox/](packages/dsh-plugin-toolbox/) | DSH 工具箱；常用、搜索、生图三页，保留会话读取、PTC 防复读与 Windows Desktop 重启；先读 [README](packages/dsh-plugin-toolbox/README.md) | 根 workspace，普通目录 |
 | [packages/dsh-subagent-registry/](packages/dsh-subagent-registry/) | 自定义子代理派发、续跑、后台追问及 Web 预设管理；先读 [README](packages/dsh-subagent-registry/README.md) | Git submodule，同时纳入根 workspace；自有依赖和 TS 配置 |
 | [packages/browser-skill/](packages/browser-skill/) | BrowserSkill fork；DSH 插件在 [packages/dsh-plugin-browserskill/](packages/browser-skill/packages/dsh-plugin-browserskill/) | Git submodule，明确排除在根 workspace 外；自有 pnpm workspace |
 | [vendor/deepseek-harness/](vendor/deepseek-harness/) | 共享宿主源码参考；用途和升级约定见 [vendor/README.md](vendor/README.md) | 本地 checkout（已忽略，不入库），不参与根构建 |
@@ -82,6 +82,10 @@ pnpm -C packages/browser-skill --filter @caiqy/browser-skill-dsh-plugin test
 - 新增非平凡逻辑需留下最小可运行回归检查，优先复用所在包现有测试方式，不另引入测试框架。
 
 ## 按任务定位源码
+
+### 工具箱
+
+`src/client.tsx` 统一注册设置页。`src/search/` 和 `src/image/` 分别经包子路径挂载 `web-search-provider`、`image-gen`，不得与同名独立版同时生效。改动时核对 bundle 补丁、导出及客户端装配；先构建再运行包内测试。安装版宿主离线组件验证见[工具箱开发约定](packages/dsh-plugin-toolbox/README.md#开发约定)，不等于真实接口或 UI 验收。
 
 ### Web Search
 

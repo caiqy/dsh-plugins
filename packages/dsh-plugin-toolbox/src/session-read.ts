@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 
-// Only the public rc.5 fields used here; the workspace SDK predates these services.
+// Only the public DSH 0.4 fields consumed by this tool.
 interface Header { id: string; cwd?: string }
 interface Message {
   source: { kind: string }
@@ -31,7 +31,7 @@ interface Host {
     }>
   }
   workspaceRegistry: {
-    list(): { id: string; getSessionHeaders(): Header[] }[]
+    resolveBySession(id: string): { id: string; getSessionHeaders(): Header[] } | undefined
     archivedSessionIds: readonly string[]
   }
   sandboxPolicy: { resolve(request: { session: Session }): { mode: string } }
@@ -150,41 +150,39 @@ function page(events: readonly Event[], { sessionId, view, start, limit }: Retur
   }
 }
 
-function authorized(host: Host, caller: Session, target: Header, sessionId: string) {
-  if (target.id !== sessionId || !target.cwd) return false
-  const { mode } = host.sandboxPolicy.resolve({ session: caller })
-  return mode === 'danger-full-access' || ((mode === 'read-only' || mode === 'workspace-write') && caller.header.cwd === target.cwd)
-}
-
 async function read(host: Host, caller: Session, sessionId: string, signal: AbortSignal, enabled: () => boolean) {
-  // The registry retains archived members. Do not open arbitrary model-supplied IDs.
   const registry = host.workspaceRegistry
-  for (const space of registry.list()) {
-    const indexed = space.getSessionHeaders().find(header => header.id === sessionId)
-    if (!indexed) continue
-    const check = (header: Header) => {
-      signal.throwIfAborted()
-      if (!enabled() || header.cwd !== indexed.cwd || !authorized(host, caller, header, sessionId)) throw new Error(unavailable)
-    }
-    check(indexed)
-    const live = host.sessions.get(sessionId)
-    let events: readonly Event[]
-    if (live) {
-      check(live.header)
-      events = await live.readEvents()
-    } else {
-      const handle = await host.sessionPersistence.open(sessionId, 'read', { signal })
-      try {
-        check(handle.header)
-        events = (await handle.read(0, undefined, { signal })).events
-      } finally {
-        await handle.close()
-      }
-    }
-    check(indexed)
-    return { events, workspaceId: space.id, archived: registry.archivedSessionIds.includes(sessionId) }
+  const space = registry.resolveBySession(sessionId)
+  const indexed = space?.getSessionHeaders().find(header => header.id === sessionId)
+  if (!space || !indexed) throw new Error(unavailable)
+
+  // Sessions can move while a read is pending. A shared directory is not proof of membership.
+  const check = (header: Header) => {
+    signal.throwIfAborted()
+    if (!enabled() || header.id !== sessionId || header.cwd !== indexed.cwd
+      || registry.resolveBySession(sessionId)?.id !== space.id) throw new Error(unavailable)
+    const { mode } = host.sandboxPolicy.resolve({ session: caller })
+    if (mode === 'danger-full-access') return
+    if ((mode !== 'read-only' && mode !== 'workspace-write')
+      || registry.resolveBySession(caller.id)?.id !== space.id) throw new Error(unavailable)
   }
-  throw new Error(unavailable)
+  check(indexed)
+  const live = host.sessions.get(sessionId)
+  let events: readonly Event[]
+  if (live) {
+    check(live.header)
+    events = await live.readEvents()
+  } else {
+    const handle = await host.sessionPersistence.open(sessionId, 'read', { signal })
+    try {
+      check(handle.header)
+      events = (await handle.read(0, undefined, { signal })).events
+    } finally {
+      await handle.close()
+    }
+  }
+  check(indexed)
+  return { events, workspaceId: space.id, archived: registry.archivedSessionIds.includes(sessionId) }
 }
 
 const string = { type: 'string' }

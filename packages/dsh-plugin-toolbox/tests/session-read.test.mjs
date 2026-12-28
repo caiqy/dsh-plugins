@@ -13,14 +13,19 @@ function setup(rows = []) {
   const controller = new AbortController()
   const exec = { signal: controller.signal, agent: { session } }
   let source, dispose
-  const state = { mode: 'read-only', enabled: true, opened: 0, closed: 0, reads: 0, live: undefined, header, stored: header }
+  const state = { mode: 'read-only', enabled: true, opened: 0, closed: 0, reads: 0, live: undefined, header, stored: header,
+    callerSpace: 'ws', targetSpace: 'ws' }
   const events = () => rows.map((row, seq) => ({ ...row, seq, time: 100 + seq }))
   const host = {
     effect: fn => { dispose = fn() },
     tools: { include(value) { source = value; return () => { source = undefined } } },
     sessions: { get: () => state.live },
     workspaceRegistry: {
-      list: () => [{ id: 'ws', getSessionHeaders: () => [header] }], archivedSessionIds: [header.id],
+      resolveBySession(id) {
+        const owner = id === header.id ? state.targetSpace : id === session.id ? state.callerSpace : undefined
+        return owner ? { id: owner, getSessionHeaders: () => [header] } : undefined
+      },
+      archivedSessionIds: [header.id],
     },
     sandboxPolicy: { resolve: request => { assert.equal(request.session, session); return { mode: state.mode } } },
     sessionPersistence: {
@@ -77,7 +82,7 @@ test('missing, unbound and unauthorized IDs are indistinguishable; Full Access r
   const { run, state, tool, exec } = setup([human('ok')])
   await assert.rejects(run({ sessionId: 'missing' }), denied)
   await assert.rejects(tool.execute({ sessionId: state.header.id }, { signal: exec.signal }), denied)
-  state.header.cwd = 'C:/two'
+  state.callerSpace = 'different'
   for (const mode of ['read-only', 'workspace-write', undefined]) {
     state.mode = mode
     await assert.rejects(run(), denied)
@@ -91,6 +96,26 @@ test('missing, unbound and unauthorized IDs are indistinguishable; Full Access r
   assert.equal(state.closed, 1)
 })
 
+test('workspace membership, not cwd, controls access and is rechecked after reading', async () => {
+  for (const mode of ['read-only', 'workspace-write']) {
+    const { state, run } = setup()
+    state.mode = mode
+    state.header.cwd = 'C:/second-root'
+    assert.equal((await run()).workspaceId, 'ws')
+    state.callerSpace = undefined
+    await assert.rejects(run(), denied)
+    state.callerSpace = 'ws'
+    state.duringRead = () => { state.callerSpace = 'moved' }
+    await assert.rejects(run(), denied)
+    state.mode = 'danger-full-access'
+    state.duringRead = () => { state.targetSpace = undefined }
+    await assert.rejects(run(), denied)
+    await assert.rejects(run(), denied)
+    assert.equal(state.opened, 3)
+    assert.equal(state.closed, 3)
+  }
+})
+
 test('rechecks opened identity, permissions, cancellation and release even on failure', async () => {
   const { state, run, controller } = setup()
   state.stored = { ...state.header, cwd: 'C:/two' }
@@ -98,7 +123,7 @@ test('rechecks opened identity, permissions, cancellation and release even on fa
   assert.equal(state.reads, 0)
   state.stored = state.header
   state.mode = 'danger-full-access'
-  state.header.cwd = 'C:/two'
+  state.callerSpace = 'different'
   state.duringRead = () => { state.mode = 'workspace-write' }
   await assert.rejects(run(), denied)
   state.mode = 'danger-full-access'

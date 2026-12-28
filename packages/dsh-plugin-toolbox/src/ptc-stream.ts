@@ -6,11 +6,6 @@ import { ArgumentGuard, type Hit } from './ptc-guard.js'
 export type GuardMode = 'off' | 'observe' | 'stop' | 'retry'
 
 const failureCode = 'TOOLBOX_PTC_REPETITION'
-const guidance = [
-  'For run_code, write description once as a short action summary in one language (5–10 words, or about 20 Chinese characters).',
-  'Close the string immediately. Do not repeat, translate, explain, or append self-checks.',
-  'If justification is required, give one concise reason in the user’s language. Keep all program text in code.',
-].join(' ')
 
 // The workspace SDK predates these host events. Keep the consumed contract local.
 interface Session { id: string; append(type: 'llm/retry' | 'llm/retry-started', data: object): void }
@@ -24,25 +19,18 @@ interface Owner {
   limit: number
   used: number
   chain?: { id: string; provider: string; base: number }
-  pending?: Hit
-  correction?: string
+  pending?: boolean
 }
 interface Request { signal?: AbortSignal; sessionId?: string; tools?: { name: string }[] }
 interface Chunk { type: string; index?: number; id?: string; name?: string; argumentsDelta?: string; reason?: unknown }
 type Stream = AsyncIterable<Chunk>
 interface Hooks {
   on(name: 'agent/request', fn: (position: Position, next: () => unknown) => unknown): void
-  on(name: 'agent/request-error', fn: (event: Position & { failure: Failure; provider: string }, next: () => unknown) => unknown): void
+  on(name: 'agent/request-finish', fn: (event: Position & {
+    reason: { kind: string; failure?: Failure }; config: { provider: string }
+  }, next: () => unknown) => unknown): void
   on(name: 'llm/stream', fn: (request: Request, next: () => Stream) => Stream): void
 }
-interface PromptHost {
-  tools: { get(name: string, scope?: unknown): unknown }
-  systemPrompt: {
-    section(section: { name: string; order: number; text(context: { scope?: unknown }): string }): unknown
-    context(entry: { name: string; order: number; required: boolean; text(context: { signal?: AbortSignal; session?: Session }): string }): unknown
-  }
-}
-
 // Resolve from the loop, not a plugin dependency: the marker lives in a module-local WeakSet.
 export function loopApi(installAnchor?: string): LoopApi | undefined {
   if (!installAnchor) return
@@ -89,19 +77,6 @@ function inspectDelta(blocks: Map<number, Block | null>, chunk: Chunk, single: b
   return hit
 }
 
-function correction(hit: Hit, retry: number): string {
-  const problem = hit.reason === 'repeat' ? 'repeated a phrase' : 'exceeded the length limit'
-  const target = hit.field === 'description'
-    ? 'Use a new, short action phrase for description.'
-    : 'Give only the necessary authorization reason in the user’s language for justification.'
-  return [
-    `For this retry only (attempt ${retry}): the previous run_code.${hit.field} ${problem}. The incomplete call was not executed.`,
-    target,
-    retry === 1 ? 'Write it once, then close the string.' : 'Use fewer words than before. Do not repeat or translate the phrase. Close the string immediately.',
-    'Keep program text in code. Preserve all required arguments and permission checks.',
-  ].join(' ')
-}
-
 // The host renders a retry chain per step and provider. Its counter starts at one;
 // later steps can only spend what remains of the same turn's toolbox budget.
 function reportRetry(session: Session, owner: Owner, provider: string, failure: Failure, signal: AbortSignal) {
@@ -118,32 +93,12 @@ function reportRetry(session: Session, owner: Owner, provider: string, failure: 
 }
 
 export function installPtc(
-  ctx: Context, mode: () => GuardMode, prompt: () => boolean,
+  ctx: Context, mode: () => GuardMode,
   api: LoopApi | undefined, maxRetries: () => number,
 ) {
   const hooks = ctx as unknown as Hooks
   const positions = new WeakMap<AbortSignal, Owner>()
   let active = true
-  ctx.inject(['systemPrompt', 'tools'], child => {
-    const host = child as unknown as PromptHost
-    host.systemPrompt.section({
-      name: 'toolbox:ptc-description', order: 801,
-      text({ scope }) {
-        if (!prompt()) return ''
-        try { return host.tools.get('run_code', scope) ? guidance : '' } catch { return '' }
-      },
-    })
-    // A retry reuses the step's prompt sections but refreshes runtime context before admission.
-    host.systemPrompt.context({
-      name: 'toolbox:ptc-recovery', order: 802, required: true,
-      text({ signal, session }) {
-        if (!signal || signal.aborted || !active || mode() !== 'retry') return ''
-        const owner = positions.get(signal)
-        return owner && owner.sessionId === session?.id ? owner.correction ?? '' : ''
-      },
-    })
-  })
-
   // The loop reuses its abort signal across attempts and steps, not across turns.
   ctx.effect(() => () => { active = false }, 'toolbox: PTC lifetime')
   hooks.on('agent/request', ({ agent, signal, turn, step }, next) => {
@@ -157,21 +112,19 @@ export function installPtc(
         limit: sameTurn ? previous.limit : maxRetries(),
         used: sameTurn ? previous.used : 0,
         ...(sameStep && previous.chain ? { chain: previous.chain } : {}),
-        ...(sameStep && previous.correction ? { correction: previous.correction } : {}),
       })
     } else if (signal) positions.delete(signal)
     return next()
   })
-  hooks.on('agent/request-error', ({ agent, signal, turn, step, failure, provider }, next) => {
+  hooks.on('agent/request-finish', ({ agent, signal, turn, step, reason, config }, next) => {
+    if (reason.kind !== 'error' || reason.failure?.code !== failureCode) return next()
     const position = positions.get(signal)
-    if (failure?.code !== failureCode || !position?.pending
+    if (!position?.pending
       || position.sessionId !== agent?.session?.id || turn !== position.turn || step !== position.step) return next()
-    const hit = position.pending
     delete position.pending
     signal.throwIfAborted()
     position.used++
-    position.correction = correction(hit, position.used)
-    reportRetry(agent.session, position, provider, failure, signal)
+    reportRetry(agent.session, position, config.provider, reason.failure, signal)
     return Promise.resolve({ kind: 'retry' })
   })
   hooks.on('llm/stream', (request, next) => {
@@ -182,7 +135,6 @@ export function installPtc(
       || (policy !== 'stop' && policy !== 'retry')) return source
     const position = positions.get(signal)
     if (!position || position.sessionId !== request.sessionId || !api?.isAgentLoopRequest(request)) return source
-    delete position.correction
     const errors = api.LlmError
     const single = request.tools.length === 1
     return watch(signal, position)
@@ -209,7 +161,7 @@ export function installPtc(
         const message = `PTC 防护：${count}${field} ${cause}，已停止生成。可发送“继续”重试。`
         throw errors.fromFailure({ code: failureCode, message })
       }
-      owner.pending = violation
+      owner.pending = true
       const message = `PTC 防护：${field} ${cause}，本轮自动重试（${owner.used + 1}/${owner.limit}）。`
       yield { type: 'finish', reason: { kind: 'error', failure: { code: failureCode, message } } }
     }

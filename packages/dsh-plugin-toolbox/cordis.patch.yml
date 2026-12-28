@@ -1,3 +1,8 @@
 - insert:
     - id: toolbox
       name: "@caiqy/dsh-plugin-toolbox"
+    # Reuse the standalone namespaces without changing web.searchProvider or web.fetchProvider.
+    - id: web-search-provider
+      name: "@caiqy/dsh-plugin-toolbox/search"
+    - id: image-gen
+      name: "@caiqy/dsh-plugin-toolbox/image"

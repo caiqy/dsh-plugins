@@ -39,15 +39,11 @@ test('only direct fields count; huge code, nested strings and punctuation pass',
 function harness(mode, identity = true, maxRetries = () => 3) {
   const main = new WeakSet()
   const hooks = {}
-  let dispose, section, context, enabled = true
+  let dispose
   installPtc({
-    inject: (_, init) => init({
-      tools: { get: (name, scope) => scope === 'ptc' && name === 'run_code' },
-      systemPrompt: { section: value => { section = value }, context: value => { context = value } },
-    }),
     on: (name, fn) => { hooks[name] = fn },
     effect: fn => { dispose = fn() },
-  }, () => mode, () => enabled, identity ? {
+  }, () => mode, identity ? {
     isAgentLoopRequest: req => main.has(req),
     LlmError: { fromFailure: failure => Object.assign(new Error(failure.message), failure) },
   } : undefined, maxRetries)
@@ -55,11 +51,12 @@ function harness(mode, identity = true, maxRetries = () => 3) {
     const controller = new AbortController()
     const log = []
     const session = { id: 's', append: (type, data) => log.push({ type, data }) }
-    const position = { agent: { session }, signal: controller.signal, turn: 1, step: 1, provider: 'mock' }
+    const position = { agent: { session }, signal: controller.signal, turn: 1, step: 1, config: { provider: 'mock' } }
     return {
       controller, log, position,
-      context: (id = 's') => context.text({ signal: controller.signal, session: { id } }),
-      error: (failure, override = {}) => hooks['agent/request-error']({ ...position, failure, ...override }, () => 'other'),
+      finish: reason => hooks['agent/request-finish']({ ...position, reason }, () => 'other'),
+      error: (failure, override = {}) => hooks['agent/request-finish'](
+        { ...position, reason: { kind: 'error', failure }, ...override }, () => 'other'),
       async run(chunks, options = {}, marked = true) {
         hooks['agent/request'](position, () => ({}))
         const request = { signal: position.signal, sessionId: 's', tools: [{ name: 'run_code' }], ...options }
@@ -69,16 +66,12 @@ function harness(mode, identity = true, maxRetries = () => 3) {
       },
     }
   }
-  return { dispose, turn, section, disable: () => { enabled = false } }
+  return { dispose, turn }
 }
 const delta = (text = bad, extra = {}) => ({ type: 'tool-call-delta', id: 'call', index: 0, name: 'run_code', argumentsDelta: text, ...extra })
 
-test('prompt only applies to PTC; off, unrelated requests and unknown calls pass unchanged', async () => {
+test('off, unrelated requests and unknown calls pass unchanged', async () => {
   const h = harness('off')
-  assert.match(h.section.text({scope:'ptc'}), /Do not repeat/)
-  assert.equal(h.section.text({scope:'native'}), '')
-  h.disable()
-  assert.equal(h.section.text({scope:'ptc'}), '')
   const chunk = delta()
   assert.equal((await h.turn().run([chunk]))[0], chunk)
   const t = harness('stop').turn()
@@ -115,20 +108,14 @@ test('close before retry, one configured retry per turn, then stop', async () =>
 
 test('the same turn shares its budget across steps; each step starts a separate retry row', async () => {
   const h = harness('retry'), t = h.turn()
-  h.disable() // Static guidance is independent of the correction for a failed request.
   const long = delta(JSON.stringify({ justification: unique(513) }))
   for (const [i, chunk] of [delta(), long, delta()].entries()) {
     if (i === 2) t.position.step++
     const [finish] = await t.run([chunk])
-    assert.equal(t.context(), '')
     const { failure } = finish.reason
     assert.match(failure.message, new RegExp(`${i + 1}/3`))
     assert.equal(t.error({ code: 'NETWORK' }), 'other')
     assert.deepEqual(await t.error(failure), { kind: 'retry' })
-    assert.match(t.context(), i === 1 ? /justification exceeded the length limit/ : /description repeated a phrase/)
-    assert.doesNotMatch(t.context(), /检查仓库|doNotExecute/)
-    assert.equal(t.context('other'), '')
-    assert.equal(h.turn().context(), '')
     const [scheduled, started] = t.log.slice(-2)
     assert.equal(scheduled.type, 'llm/retry')
     assert.equal(started.type, 'llm/retry-started')
@@ -141,7 +128,6 @@ test('the same turn shares its budget across steps; each step starts a separate 
   assert.notEqual(t.log[0].data.retryId, t.log[4].data.retryId)
   await assert.rejects(t.run([long]), { code: 'TOOLBOX_PTC_REPETITION', message: /已自动重试 3 次.*justification 长度超限/ })
   assert.equal(t.log.length, 6)
-  assert.equal(t.context(), '')
 })
 
 test('cancelled recovery never starts a retry and changes to the limit apply next turn', async () => {
@@ -161,8 +147,19 @@ test('cancelled recovery never starts a retry and changes to the limit apply nex
   await b.error(next.reason.failure)
   const good = delta('{"description":"ok"}')
   assert.deepEqual(await b.run([good]), [good])
-  assert.equal(b.context(), '')
   assert.equal(b.log.length, 2)
+})
+
+test('only a pending guard error can retry; success and abort always delegate', async () => {
+  const t = harness('retry').turn()
+  const [badAttempt] = await t.run([delta()])
+  assert.equal(t.finish({ kind: 'stop' }), 'other')
+  assert.equal(t.finish({ kind: 'aborted', failure: badAttempt.reason.failure }), 'other')
+  assert.equal(t.log.length, 0)
+  assert.deepEqual(await t.finish(badAttempt.reason), { kind: 'retry' })
+  assert.equal(t.log[0].data.provider, 'mock')
+  assert.equal(t.finish(badAttempt.reason), 'other')
+  assert.doesNotMatch(JSON.stringify(t.log), /检查仓库|doNotExecute/)
 })
 
 test('stop, cancellation, upstream errors and unloading never initiate recovery', async () => {

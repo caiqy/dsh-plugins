@@ -50,19 +50,24 @@ test('Settings and More share confirmation, restart state, and the persisted for
     assert.ok(['react', 'react/jsx-runtime'].includes(id), `unexpected module: ${id}`)
     return require(id)
   })
-  assert.deepEqual(Array.from(client.inject), ['slots', 'configForms', 'locale'])
+  assert.deepEqual(Array.from(client.inject), ['slots', 'configForms', 'locale', 'remote', 'remote:credentials'])
 
   const writes = []
-  let snapshot = { status: 'ready', value: { ptcGuard: 'off', ptcPrompt: false, allowForceRestart: false }, writable: true, revision: 1 }
+  let snapshot = { status: 'ready', value: { ptcGuard: 'off', ptcPrompt: true, allowForceRestart: false }, writable: true, revision: 1 }
   const form = {
     getSnapshot: () => snapshot,
     set: async (key, value) => { writes.push([key, value]); return true },
   }
   const disposers = []
   client.apply({
+    get: () => undefined,
     effect: callback => { disposers.push(callback()) },
     locale: {
-      register: (ns, dicts) => { assert.equal(ns, 'dsh-toolbox'); dictionaries = dicts; return () => {} },
+      register: (ns, dicts) => {
+        if (ns === 'dsh-toolbox') dictionaries = dicts
+        else assert.equal(ns, 'dsh-toolbox.image')
+        return () => {}
+      },
       bind: () => key => dictionaries.zh[key],
     },
     configForms: { get: ns => { assert.equal(ns, 'toolbox'); return form } },
@@ -79,15 +84,16 @@ test('Settings and More share confirmation, restart state, and the persisted for
   assert.equal(settings.entry.label(), 'DSH 工具箱')
   const face = settings.entry.inject()
   assert.equal(face.hooks.toolbox, form)
+  assert.equal(registrations.get('tool.call.toolview').entry.key, 'image_generate')
   for (const { entry } of registrations.values()) {
+    if (entry.name === 'tool.call.toolview') continue
     assert.equal(entry.locale, 'dsh-toolbox')
     assert.equal(entry.inject(), face, 'all entry points share one controller')
   }
   assert.equal(await face.setSetting('allowForceRestart', true), true)
   assert.equal(await face.setSetting('ptcGuard', 'retry'), true)
-  assert.equal(await face.setSetting('ptcPrompt', true), true)
   assert.equal(await face.setSetting('ptcMaxRetries', 5), true)
-  assert.deepEqual(writes, [['allowForceRestart', true], ['ptcGuard', 'retry'], ['ptcPrompt', true], ['ptcMaxRetries', 5]])
+  assert.deepEqual(writes, [['allowForceRestart', true], ['ptcGuard', 'retry'], ['ptcMaxRetries', 5]])
 
   const render = (slot = 'settings.section', extra = {}) => {
     helpCalls.length = switchCalls.length = buttonCalls.length = menuCalls.length = 0
@@ -101,21 +107,25 @@ test('Settings and More share confirmation, restart state, and the persisted for
   }
   const html = render()
   assert.match(html, /DSH 工具箱/)
+  assert.deepEqual([...html.matchAll(/role="tab"[^>]*>([^<]+)/g)].map(match => match[1]), ['常用', '搜索', '生图'])
+  assert.equal(html.match(/role="tabpanel"/g).length, 3)
+  assert.equal(html.match(/aria-selected="true"/g).length, 1)
+  assert.match(html, /aria-selected="true" tabindex="0">常用/i)
   assert.doesNotMatch(html, /VS Code|思考强度|兼容接口|运行诊断|仅记录|textarea|额外请求|强制结束进程/)
   assert.match(html, /重启 DSH Desktop/)
-  assert.match(html, /精简工具描述/)
+  assert.doesNotMatch(html, /精简工具描述/)
   assert.match(html, /参数防复读/)
   assert.equal(html.match(/type="radio"/g).length, 3)
-  assert.equal(switchCalls.length, 3)
+  assert.equal(switchCalls.length, 2)
   assert.ok(switchCalls.every(item => !item.checked))
   switchCalls.find(item => item.label === '按 ID 读取会话').onChange(true)
   assert.deepEqual(writes.at(-1), ['sessionRead', true])
-  assert.equal(helpCalls.length, 5)
+  assert.equal(helpCalls.length, 4)
   assert.ok(helpCalls.every(item => item.openOnClick && item.portal && item.children.props['aria-label']))
-  assert.match(helpCalls[1].label, /改写出错的字段/)
+  assert.match(helpCalls[0].label, /自动重试.*当前步骤/)
   assert.doesNotMatch(html, /toolbox-max-retries/)
-  assert.match(helpCalls[2].label, /session_read.*完全访问权限.*跨工作区/)
-  assert.match(helpCalls[4].label, /未保存.*丢失/)
+  assert.match(helpCalls[1].label, /session_read.*完全访问权限.*跨工作区/)
+  assert.match(helpCalls[3].label, /未保存.*丢失/)
   snapshot = { ...snapshot, value: { ...snapshot.value, ptcGuard: 'observe' } }
   assert.equal(render(), html)
   snapshot = { ...snapshot, value: { ...snapshot.value, ptcGuard: 'retry' } }

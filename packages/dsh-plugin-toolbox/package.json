@@ -1,10 +1,10 @@
 {
   "name": "@caiqy/dsh-plugin-toolbox",
-  "version": "0.5.0",
-  "description": "DSH 工具箱：按 ID 读取会话、PTC 参数防复读与 Windows Desktop 重启。",
+  "version": "0.7.1",
+  "description": "DSH 工具箱：网页搜索、对话生图与编辑、按 ID 读取会话、PTC 参数防复读和 Windows Desktop 重启。",
   "type": "module",
   "license": "MIT",
-  "engines": { "dsh": "^0.3.0-rc.5" },
+  "engines": { "dsh": "^0.4.0-rc.1" },
   "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" },
   "repository": {
     "type": "git",
@@ -15,15 +15,20 @@
   "types": "lib/index.d.ts",
   "exports": {
     ".": { "types": "./lib/index.d.ts", "default": "./lib/index.js" },
+    "./search": "./lib/search/index.js",
+    "./image": "./lib/image/index.js",
     "./client": { "types": "./lib/client.d.ts", "default": "./lib/client.js" },
     "./package.json": "./package.json"
   },
-  "files": ["lib/client.*", "lib/index.*", "lib/labels.*", "lib/ptc-guard.*", "lib/ptc-stream.*", "lib/restart.*", "lib/session-read.*", "docs/ptc-stream-guard.md", "res", "cordis.patch.yml", "README.md"],
+  "files": [
+    "lib/client.*", "lib/index.*", "lib/labels.*", "lib/ptc-guard.*", "lib/ptc-stream.*", "lib/restart.*", "lib/session-read.*",
+    "lib/search", "lib/image", "docs/ptc-stream-guard.md", "res", "cordis.patch.yml", "README.md", "THIRD-PARTY-NOTICES.md"
+  ],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {
       "platform": "web",
-      "inject": ["@deepseek-ai/dsh-client-ui-settings", "@deepseek-ai/dsh-client-locale"]
+      "inject": ["@deepseek-ai/dsh-client-ui-settings", "@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-renderer", "@deepseek-ai/dsh-api-remotes"]
     }
   },
   "scripts": {
@@ -35,17 +40,18 @@
   "dependencies": { "@deepseek-ai/schemastery": "~3.18.4" },
   "devDependencies": {
     "@deepseek-ai/cordis": "catalog:",
-    "@deepseek-ai/dsh-client-ui-settings": "catalog:",
     "@deepseek-ai/dsh-client-locale": "catalog:",
     "@deepseek-ai/dsh-client-store": "catalog:",
-    "@deepseek-ai/dsh-client-ui-slots": "catalog:",
-    "@deepseek-ai/dsh-client-ui-renderer": "catalog:",
     "@deepseek-ai/dsh-client-ui-primitives": "catalog:",
+    "@deepseek-ai/dsh-client-ui-renderer": "catalog:",
+    "@deepseek-ai/dsh-client-ui-settings": "catalog:",
+    "@deepseek-ai/dsh-client-ui-slots": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "~18.3.1",
-    "typescript": "catalog:",
+    "esbuild": "^0.25.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "esbuild": "^0.25.0"
+    "react-test-renderer": "18.3.1",
+    "typescript": "catalog:"
   }
 }

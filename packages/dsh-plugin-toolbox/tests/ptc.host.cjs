@@ -1,94 +1,86 @@
-// Optional offline integration: run with DSH's ASAR-aware Node, never the active profile.
+// Offline: the installed AgentLoop dispatches events itself. Sessions stay in memory.
+const assert = require('node:assert/strict')
+const { join } = require('node:path')
 const load = name => require(require.resolve('@deepseek-ai/' + name, { paths: [process.env.DSH_INSTALL_DIR] }))
+const { Context } = load('cordis')
+const { PtcToolRegistry } = load('dsh-tool-registry-ptc')
+const plugin = require('../lib/index.js')
 
-async function check() {
-  const assert = require('node:assert/strict')
-  const { Context } = load('cordis')
-  const { LlmRuntime, LlmError, BlockAssembler, AssistantStreamAccumulator, markAgentLoopRequest } = load('dsh-llm')
-  const { SystemPrompt, renderContextSections } = load('dsh-system-prompt')
-  const { agentEvents } = load('dsh-agent')
-  const plugin = require('../lib/index.js')
-  for (const policy of ['normal', 'always']) {
-    const ctx = new Context()
-    ctx.provide('profileContext', { installAnchor: require('node:path').join(process.env.DSH_INSTALL_DIR, 'package.json') })
-    ctx.provide('agents', {})
-    ctx.provide('sessionProjections', { register: async def => ({ stateOf: () => def.init() }) })
-    ctx.provide('tools', { get: (name, scope) => scope?.ptc && name === 'run_code' })
-    await ctx.plugin(SystemPrompt)
-    await ctx.plugin(LlmRuntime)
+async function check(mode) {
+  const ctx = new Context()
+  try {
+    ctx.provide('profileContext', { installAnchor: join(process.env.DSH_INSTALL_DIR, 'package.json') })
+    for (const service of ['session-data-persisted', 'session-store', 'session-projection', 'agent',
+      'system-prompt', 'tools', 'llm', 'agent-loop']) {
+      await ctx.plugin(load('dsh-' + service).default)
+    }
+    new PtcToolRegistry(ctx, { name: 'run_code', runtime: {
+      language: 'typescript', resolve() { assert.fail('never execute incomplete calls') },
+    } }).mountRoot()
     await ctx.plugin(load('dsh-llm-retry'))
-    const fiber = await ctx.plugin(plugin, { ptcGuard: 'retry', ptcPrompt: true })
-    const prompt = async ptc => (await ctx.systemPrompt.assemble({ scope: { ptc } })).sections.find(x => x.name === 'toolbox:ptc-description')?.text
-    assert.match(await prompt(true), /Close the string/)
-    assert.equal(await prompt(false), '')
-    let closed = 0, auxiliary = true
+    const retryPolicy = { mode, retryableCodes: ['NETWORK'], maxRetries: 1, initialDelayMs: 1, maxDelayMs: 1, jitterRatio: 0 }
+    let script, closed, baseline
     ctx.llm.registerAdapter(['local'], {
       providerInfo: id => ({ id, name: id }),
-      providerRetryPolicy: () => undefined,
+      providerRetryPolicy: () => retryPolicy,
       prepareCall: async (provider, id) => ({ model: { provider, id, name: id },
-        async *stream() {
+        async *stream(request) {
           try {
-            yield { type: 'block-start', index: 0, blockType: 'tool-call' }
-            yield { type: 'tool-call-delta', index: 0, id: '', argumentsDelta: '{"description":"' + 'abcdefgh'.repeat(6) }
-            if (!auxiliary) assert.fail('must close upstream')
+            assert.deepEqual(request.tools.map(t => t.name), ['run_code'])
+            const contents = request.messages.map(message => message.content)
+            baseline ??= contents
+            assert.deepEqual(contents, baseline, 'guard must not change the host prompt, including retries')
+            const action = script.shift()
+            if (!action) throw new Error('unexpected extra model request')
+            if (action === 'network') {
+              yield { type: 'finish', reason: { kind: 'error', failure: { code: 'NETWORK', message: 'offline probe' } } }
+            } else if (action === 'ok') {
+              yield { type: 'block-start', index: 0, blockType: 'text' }
+              yield { type: 'text-delta', index: 0, text: 'ok' }
+              yield { type: 'block-end', index: 0, block: { type: 'text', text: 'ok' } }
+              yield { type: 'finish', reason: { kind: 'stop' } }
+            } else {
+              yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+              yield { type: 'tool-call-delta', index: 0, id: '', argumentsDelta: '{"description":"' + 'abcdefgh'.repeat(6) }
+              assert.fail('must close upstream')
+            }
           } finally { closed++ }
-        }
-      })
+        },
+      }),
     })
-    const log = []
-    const agent = { session: { id: 'demo', append: (type, data) => log.push({ type, data }) } }
-    const events = agentEvents(ctx, agent)
-    const pos = { turn: 1, step: 1, signal: new AbortController().signal }
-    // Verify that the real host recovery listener is active, not skipped for missing services.
-    const retryPolicy = { mode: policy, retryableCodes: ['NETWORK'], maxRetries: 1, initialDelayMs: 1, maxDelayMs: 1, jitterRatio: 0 }
-    const network = await events.waterfall('agent/request-error', {
-      ...pos, provider: 'local', failure: { code: 'NETWORK', message: 'offline probe' }, retryPolicy,
-    }, async () => undefined)
-    assert.deepEqual(network, { kind: 'retry' })
-    assert.deepEqual(log.map(e => e.type), ['llm/retry', 'llm/retry-started'])
-    log.length = 0
-    const context = { signal: pos.signal, session: agent.session, scope: agent }
-    const assembly = await ctx.systemPrompt.assemble(context)
-    const hint = () => renderContextSections(ctx.systemPrompt.refreshContext(assembly, context)).find(c => c.name === 'toolbox:ptc-recovery')?.text
-    async function attempt() {
-      const config = await events.waterfall('agent/request', pos, async () => ({ provider: 'local', model: 'mock' }))
-      const prepared = await ctx.llm.prepareCall(config, pos.signal)
-      const retry = log.length / 2
-      if (retry) assert.match(hint(), new RegExp(`attempt ${retry}.*description repeated a phrase`))
-      else assert.equal(hint(), undefined)
-      const req = markAgentLoopRequest(Object.freeze({ ...prepared.config, messages: [], tools: [{name: 'run_code', parameters: {}, description: 'mock'}], sessionId: 'demo', signal: pos.signal }))
-      if (auxiliary) {
-        const helper = await ctx.llm.prepareCall(config, pos.signal)
-        const clone = Object.freeze({ ...req })
-        assert.deepEqual((await Array.fromAsync(helper.stream(clone))).map(c => c.type), ['block-start', 'tool-call-delta'])
-        auxiliary = false
-      }
-      const assembler = new BlockAssembler(), acc = new AssistantStreamAccumulator()
-      for await (const chunk of prepared.stream(req)) assembler.push(acc.push({ time: Date.now(), chunk }).chunk)
-      assert.equal(hint(), undefined)
-      assert.equal(assembler.finish.kind, 'error')
-      return events.waterfall('agent/request-error', { ...pos, provider: 'local', failure: assembler.finish.failure, retryPolicy }, async () => undefined)
+    async function run(...attempts) {
+      closed = 0
+      script = [...attempts]
+      const handle = await ctx.agents.create({ agentOptions: { provider: 'local', model: 'mock' } })
+      try {
+        handle.agent.followup({ content: [{ type: 'text', text: 'probe' }], source: { kind: 'user' } })
+        await handle.agent.whenIdle()
+        const events = await handle.agent.session.readEvents()
+        const reason = events.find(e => e.type === 'turn/end').data.reason
+        assert.equal(reason.kind, attempts.at(-1) === 'ok' ? 'completed' : 'error', JSON.stringify(reason))
+        assert.equal(closed, attempts.length)
+        assert.equal(script.length, 0)
+        assert.ok(!events.some(e => e.type === 'tool/call'))
+        const retries = events.filter(e => e.type === 'llm/retry').map(e => e.data)
+        assert.equal(events.filter(e => e.type === 'llm/retry-started').length, attempts.length - 1)
+        assert.equal(retries.length, attempts.length - 1)
+        return { reason, retries }
+      } finally { await handle.dispose() }
     }
-    for (let i = 1; i <= 3; i++) {
-      assert.deepEqual(await attempt(), { kind: 'retry' })
-      assert.deepEqual(log.slice(-2).map(e => e.type), ['llm/retry', 'llm/retry-started'])
-      assert.equal(log.at(-2).data.maxRetries, 3)
-      assert.equal(log.at(-1).data.retry, i)
-      assert.equal(log.at(-1).data.retryId, log[0].data.retryId)
-    }
-    await assert.rejects(attempt(), error => {
-      assert.ok(error instanceof LlmError)
-      assert.equal(error.failure.code, 'TOOLBOX_PTC_REPETITION')
-      assert.match(error.failure.message, /已自动重试 3 次.*description 重复输出/)
-      return true
-    })
-    assert.equal(log.length, 6)
-    assert.equal(closed, 5)
+    // Establish the official PTC prompt before loading even a legacy profile with ptcPrompt enabled.
+    await run('ok')
+    const fiber = await ctx.plugin(plugin, { ptcGuard: 'retry', ptcPrompt: true })
+    await run('ok')
+    assert.equal((await run('network', 'ok')).retries[0].failure.code, 'NETWORK')
+    assert.equal((await run('bad', 'ok')).retries[0].failure.code, 'TOOLBOX_PTC_REPETITION')
+    const { reason, retries } = await run('bad', 'bad', 'bad', 'bad')
+    assert.equal(reason.error.code, 'TOOLBOX_PTC_REPETITION')
+    assert.match(reason.error.message, /已自动重试 3 次.*description 重复输出/)
+    assert.deepEqual(retries.map(r => r.retry), [1, 2, 3])
+    assert.ok(retries.every(r => r.maxRetries === 3 && r.retryId === retries[0].retryId))
     await fiber.dispose()
-    assert.equal(await prompt(true), undefined)
-    await ctx.fiber.dispose()
-    console.log(policy, 'OK')
-  }
+    console.log(mode, 'AgentLoop OK')
+  } finally { await ctx.fiber.dispose() }
 }
 
-check().catch(error => { console.error(error); process.exitCode = 1 })
+check('normal').then(() => check('always')).catch(error => { console.error(error); process.exitCode = 1 })
