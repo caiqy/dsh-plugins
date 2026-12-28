@@ -1,7 +1,7 @@
 {
   "format": 1,
   "title": "caiqy 的 DSH 插件",
-  "description": "BrowserSkill 增强版、Web Search、DSH 工具箱与子智能体注册表插件发行索引。",
+  "description": "DSH 工具箱与子智能体注册表插件发行索引，保留独立 Web Search 历史版本。",
   "plugins": [
     {
       "name": "@caiqy/dsh-subagent-registry",
@@ -72,9 +72,9 @@
     {
       "name": "@caiqy/dsh-plugin-web-search",
       "title": "Web Search",
-      "description": "通过宿主搜索 provider 接口配置 OpenAI alpha 搜索服务，保留内置 web_search 工具和 web_fetch。",
+      "description": "独立版停止维护，仅保留历史版本。DSH 0.4 请使用工具箱的搜索功能，勿同时启用。",
       "author": "caiqy",
-      "homepage": "https://github.com/caiqy/dsh-plugins/tree/main/packages/dsh-plugin-web-search#readme",
+      "homepage": "https://github.com/caiqy/dsh-plugins/tree/93395a065b0fb818198ba0397211ec9201738e15/packages/dsh-plugin-web-search#readme",
       "repository": {
         "url": "https://github.com/caiqy/dsh-plugins.git",
         "directory": "packages/dsh-plugin-web-search"

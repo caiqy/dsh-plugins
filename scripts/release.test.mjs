@@ -28,26 +28,35 @@ function mockRegistry(change = () => {}, calls = []) {
 
 test('release selects exactly one repository and supports verification without publishing', () => {
   assert.deepEqual(releaseCommand(['toolbox', '0.2.2']), ['workflow', 'run', 'publish-toolbox.yml', '--repo', 'caiqy/dsh-plugins', '--ref', 'main', '--field', 'version=0.2.2', '--field', 'dry_run=false']);
-  assert.deepEqual(releaseCommand(['web-search', '0.1.1']), ['workflow', 'run', 'publish-web-search.yml', '--repo', 'caiqy/dsh-plugins', '--ref', 'main', '--field', 'version=0.1.1', '--field', 'dry_run=false']);
-  assert.deepEqual(releaseCommand(['browser-skill', '0.4.1-dsh.1']), ['workflow', 'run', 'release-dsh-plugin.yml', '--repo', 'caiqy/BrowserSkill', '--ref', 'dsh/enhanced', '--field', 'version=0.4.1-dsh.1', '--field', 'dry_run=false']);
-  assert.deepEqual(releaseCommand(['browser-skill', '0.3.3-dsh.3', '--check', '--ref', 'candidate']), ['workflow', 'run', 'release-dsh-plugin.yml', '--repo', 'caiqy/BrowserSkill', '--ref', 'candidate', '--field', 'version=0.3.3-dsh.3', '--field', 'dry_run=true']);
   assert.deepEqual(releaseCommand(['subagent-registry', '0.17.0-dsh.1']), ['workflow', 'run', 'publish-caiqy.yml', '--repo', 'caiqy/dsh-subagent-registry', '--ref', 'dsh/enhanced', '--field', 'version=0.17.0-dsh.1', '--field', 'dry_run=false']);
   assert.deepEqual(releaseCommand(['subagent-registry', '0.17.0-dsh.1', '--check']), ['workflow', 'run', 'publish-caiqy.yml', '--repo', 'caiqy/dsh-subagent-registry', '--ref', 'dsh/enhanced', '--field', 'version=0.17.0-dsh.1', '--field', 'dry_run=true']);
-  for (const argv of [['all', '1.0.0'], ['__proto__', '1.0.0'], ['web-search'], ['web-search', '1.0.0;echo bad'], ['web-search', '1.0.0', 'extra'], ['web-search', '1.0.0', '--ref', '']]) {
+  for (const argv of [['all', '1.0.0'], ['__proto__', '1.0.0'], ['subagent-registry'], ['subagent-registry', '1.0.0;echo bad'], ['subagent-registry', '1.0.0', 'extra'], ['subagent-registry', '1.0.0', '--ref', '']]) {
     assert.throws(() => releaseCommand(argv));
   }
 });
 
+test('retired projects cannot be published or synced; all preserves legacy listings', async () => {
+  for (const id of ['web-search', 'browser-skill']) {
+    assert.throws(() => releaseCommand([id, '1.0.0']), /Unknown plugin/);
+    await assert.rejects(syncMarketIndex(initial, id, mockRegistry()), /Unknown plugin/);
+  }
+  const legacy = { name: '@caiqy/dsh-plugin-web-search', versions: [{ version: '0.1.1' }] };
+  const calls = [];
+  const result = await syncMarketIndex({ ...initial, plugins: [...initial.plugins, legacy] }, 'all', mockRegistry(undefined, calls));
+  assert.deepEqual(result.plugins.at(-1), legacy);
+  assert.equal(calls.length, 4);
+});
+
 test('selected index sync preserves the other plugin, keeps old versions and is idempotent', async () => {
   const calls = [];
-  const result = await syncMarketIndex(initial, 'web-search', mockRegistry(undefined, calls));
+  const result = await syncMarketIndex(initial, 'subagent-registry', mockRegistry(undefined, calls));
   assert.deepEqual(result.plugins[1], initial.plugins[1]);
   assert.equal(result.plugins[0].versions[0].version, '1.2.3-dsh.1');
   assert.equal(result.plugins[0].versions[0].publishTimestamp, 1792483200);
   assert.deepEqual(result.plugins[0].versions[1], initial.plugins[0].versions[0]);
   assert.equal(initial.plugins[0].versions.length, 1);
   assert.equal(calls.length, 2);
-  assert.deepEqual(await syncMarketIndex(result, 'web-search', mockRegistry()), result);
+  assert.deepEqual(await syncMarketIndex(result, 'subagent-registry', mockRegistry()), result);
 });
 
 test('all sync leaves unreleased targets out until a verified market entry exists', async () => {
@@ -71,7 +80,7 @@ test('all sync requires valid metadata, public tarballs and matching integrity b
     data => { data.versions['1.2.3-dsh.1'].dist.tarball = 'https://example.com/package.tgz'; },
     data => { delete data.versions['1.2.3-dsh.1'].dsh; },
   ]) await assert.rejects(syncMarketIndex(initial, 'all', mockRegistry(change)));
-  await assert.rejects(syncMarketIndex(initial, 'web-search', async () => new Response('', { status: 404 })));
+  await assert.rejects(syncMarketIndex(initial, 'subagent-registry', async () => new Response('', { status: 404 })));
   await assert.rejects(syncMarketIndex(initial, 'typo', mockRegistry()));
   assert(initial.plugins.every(plugin => plugin.versions.length === 1));
 });

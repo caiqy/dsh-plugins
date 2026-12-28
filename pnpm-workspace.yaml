@@ -1,25 +1,14 @@
 packages:
   - packages/*
-  # BrowserSkill 保留自己的 pnpm workspace 和构建流程。
-  - '!packages/browser-skill'
 
-# 所有插件对齐同一套 DSH 宿主版本，升级只改这里。
-# 注意：@deepseek-ai/* 的 npm `latest` 标签是旧的（如 dsh-tools 指向 0.0.1-rc.1），
-# 必须写死版本，不能写 ^0.2.0-rc.2 之外的浮动范围。
+# 工具箱编译依赖使用固定的 SDK 版本；注册表在子仓库中独立维护。
 catalog:
   '@deepseek-ai/cordis': 4.0.4
-  '@deepseek-ai/dsh-tools': 0.2.0-rc.2
-  '@deepseek-ai/dsh-web': 0.2.0-rc.2
-  '@deepseek-ai/dsh-credentials': 0.2.0-rc.2
-  '@deepseek-ai/dsh-tool-web': 0.2.0-rc.2
-  '@deepseek-ai/dsh-system-prompt': 0.2.0-rc.2
   '@deepseek-ai/dsh-client-ui-settings': 0.2.0-rc.2
   '@deepseek-ai/dsh-client-locale': 0.2.0-rc.2
-  '@deepseek-ai/dsh-client-ui-plugin-manager': 0.2.0-rc.2
   '@deepseek-ai/dsh-client-ui-slots': 0.2.0-rc.2
   '@deepseek-ai/dsh-client-ui-renderer': 0.2.0-rc.2
   '@deepseek-ai/dsh-client-ui-primitives': 0.2.0-rc.2
   '@deepseek-ai/dsh-client-store': 0.2.0-rc.2
-  '@deepseek-ai/dsh-api-remotes': 0.2.0-rc.2
   '@types/node': ^26.2.0
   typescript: ^7.0.2
