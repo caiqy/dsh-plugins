@@ -29,8 +29,8 @@ function mockRegistry(change = () => {}, calls = []) {
 
 test('release selects exactly one repository and supports verification without publishing', () => {
   assert.deepEqual(releaseCommand(['toolbox', '0.2.2']), ['workflow', 'run', 'publish-toolbox.yml', '--repo', 'caiqy/dsh-plugins', '--ref', 'main', '--field', 'version=0.2.2', '--field', 'dry_run=false']);
-  assert.deepEqual(releaseCommand(['subagent-registry', '0.17.0-dsh.1']), ['workflow', 'run', 'publish-caiqy.yml', '--repo', 'caiqy/dsh-subagent-registry', '--ref', 'dsh/enhanced', '--field', 'version=0.17.0-dsh.1', '--field', 'dry_run=false']);
-  assert.deepEqual(releaseCommand(['subagent-registry', '0.17.0-dsh.1', '--check']), ['workflow', 'run', 'publish-caiqy.yml', '--repo', 'caiqy/dsh-subagent-registry', '--ref', 'dsh/enhanced', '--field', 'version=0.17.0-dsh.1', '--field', 'dry_run=true']);
+  assert.deepEqual(releaseCommand(['subagent-registry', '0.17.0-dsh.1']), ['workflow', 'run', 'publish-caiqy.yml', '--repo', 'caiqy/dsh-subagent-registry', '--ref', 'main', '--field', 'version=0.17.0-dsh.1', '--field', 'dry_run=false']);
+  assert.deepEqual(releaseCommand(['subagent-registry', '0.17.0-dsh.1', '--check']), ['workflow', 'run', 'publish-caiqy.yml', '--repo', 'caiqy/dsh-subagent-registry', '--ref', 'main', '--field', 'version=0.17.0-dsh.1', '--field', 'dry_run=true']);
   for (const argv of [['all', '1.0.0'], ['__proto__', '1.0.0'], ['subagent-registry'], ['subagent-registry', '1.0.0;echo bad'], ['subagent-registry', '1.0.0', 'extra'], ['subagent-registry', '1.0.0', '--ref', '']]) {
     assert.throws(() => releaseCommand(argv));
   }

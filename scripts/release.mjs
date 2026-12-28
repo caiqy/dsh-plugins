@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
 export const targets = {
-  'subagent-registry': { name: '@caiqy/dsh-subagent-registry', repo: 'caiqy/dsh-subagent-registry', workflow: 'publish-caiqy.yml', ref: 'dsh/enhanced' },
+  'subagent-registry': { name: '@caiqy/dsh-subagent-registry', repo: 'caiqy/dsh-subagent-registry', workflow: 'publish-caiqy.yml', ref: 'main' },
   toolbox: { name: '@caiqy/dsh-plugin-toolbox', repo: 'caiqy/dsh-plugins', workflow: 'publish-toolbox.yml', ref: 'main' },
 };
 

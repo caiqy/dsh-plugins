@@ -8,7 +8,7 @@
       "title": "子智能体注册表",
       "description": "基于上游 0.17.0 的个人发行版，支持自定义子智能体、后台追问、续跑和可视化管理。与上游注册表共享工具和配置标识，请勿同时启用。",
       "author": "caiqy（个人发行）；fliu56（上游作者）",
-      "homepage": "https://github.com/caiqy/dsh-subagent-registry/tree/dsh/enhanced#readme",
+      "homepage": "https://github.com/caiqy/dsh-subagent-registry#readme",
       "repository": {
         "url": "https://github.com/caiqy/dsh-subagent-registry.git"
       },

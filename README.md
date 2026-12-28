@@ -30,7 +30,7 @@ pnpm release toolbox 0.7.1 --check
 pnpm release subagent-registry 0.17.0-dsh.1 --check
 ```
 
-本机需已登录 GitHub CLI；可用 `--ref <branch-or-tag>` 指定已推送的候选。各插件在自己的源码仓库运行发布工作流，只发布所选包。也可推送 `toolbox-v<version>` / `caiqy-subagent-registry-v<version>` tag 触发，或在对应仓库 Actions 手动运行。npm 发布仍需先为每个包配置 Trusted Publisher；新连接需在页面给出的期限内（通常 48 小时）完成一次真实 OIDC 发布来激活，检查模式不能激活连接。注册表手动运行须选择增强分支 `dsh/enhanced`，不要使用跟随上游的 `main` 发布。
+本机需已登录 GitHub CLI；可用 `--ref <branch-or-tag>` 指定已推送的候选。各插件在自己的源码仓库运行发布工作流，只发布所选包。也可推送 `toolbox-v<version>` / `caiqy-subagent-registry-v<version>` tag 触发，或在对应仓库 Actions 手动运行。npm 发布仍需先为每个包配置 Trusted Publisher；新连接需在页面给出的期限内（通常 48 小时）完成一次真实 OIDC 发布来激活，检查模式不能激活连接。注册表手动发布请选择个人仓库 `caiqy/dsh-subagent-registry` 的 `main` 分支和 `publish-caiqy.yml` 工作流。
 
 工作流会类型检查、构建、测试、打包并验证真实公开 npm 包。市场索引在 Toolbox 工作流成功后及每小时第 17、47 分钟同步工具箱和注册表，不会自动恢复已下架的条目。也可以立即手动同步指定插件：
 
@@ -74,7 +74,7 @@ pnpm --filter @caiqy/dsh-plugin-toolbox test
 
 ## 子代理注册表子仓库
 
-[注册表](packages/dsh-subagent-registry/README.md)的个人发行包为 `@caiqy/dsh-subagent-registry`，不能与上游包同时启用。`main` 保留上游，增强分支为 `dsh/enhanced`。发布入口 `pnpm release subagent-registry <version>` 自动指定个人仓库、分支和工作流。先推送子仓库，再在父仓库固定已验收的子模块提交。
+[注册表](packages/dsh-subagent-registry/README.md)的个人发行包为 `@caiqy/dsh-subagent-registry`，不能与上游包同时启用。个人仓库的 `main` 分支维护增强版，原作者仓库仅用于同步上游更新。发布入口 `pnpm release subagent-registry <version>` 自动指定个人仓库、分支和工作流。先推送子仓库，再在父仓库固定已验收的子模块提交。
 
 ## 本地联调
 
