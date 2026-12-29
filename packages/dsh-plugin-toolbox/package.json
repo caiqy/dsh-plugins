@@ -1,6 +1,6 @@
 {
   "name": "@caiqy/dsh-plugin-toolbox",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "DSH 工具箱：网页搜索、对话生图与编辑、按 ID 读取会话、PTC 参数防复读和 Windows Desktop 重启。",
   "type": "module",
   "license": "MIT",

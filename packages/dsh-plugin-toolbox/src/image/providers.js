@@ -249,7 +249,6 @@ function geminiUrl(baseUrl, model, verb) {
 
 async function generateOpenAiImages({ provider, model, args, quality, apiKey, signal, references, dimensions, profile }) {
   const { size } = dimensions
-  const { nativeGpt } = profile
   const editing = references !== undefined
   const url = joinEndpoint(provider.baseUrl, editing ? '/images/edits' : '/images/generations')
   const body = {
@@ -258,14 +257,14 @@ async function generateOpenAiImages({ provider, model, args, quality, apiKey, si
     n: 1,
     ...size === 'auto' ? {} : { size },
     ...quality === 'auto' ? {} : { quality },
-    ...nativeGpt ? {} : { response_format: 'b64_json' },
+    ...profile.gptImage ? {} : { response_format: 'b64_json' },
     ...editing ? { images: references.map((image_url) => ({ image_url })) } : {},
   }
   let payload
   try {
     payload = await postJson(url, { apiKey, body, signal })
   } catch (error) {
-    if (nativeGpt || !error.unsupportedFormat) throw error
+    if (!error.unsupportedFormat || !Object.hasOwn(body, 'response_format')) throw error
     signal.throwIfAborted()
     const { response_format: _omit, ...rest } = body
     payload = await postJson(url, { apiKey, body: rest, signal })

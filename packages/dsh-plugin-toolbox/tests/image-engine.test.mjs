@@ -111,6 +111,7 @@ test('xAI, Gemini, Imagen and Chat use their own formats, headers and actual ima
   const { provider, config, run, requests } = fixture(t, n => Response.json(responses[n - 1]))
   provider.apiFormat = 'xai-images'
   await run({ referenceImages: [image] })
+  assert.equal(requests[0].body.response_format, 'b64_json')
   assert.equal(requests[0].body.image.url, dataUrl)
   assert.equal(requests[0].body.quality, 'medium')
   assert.equal(requests[0].body.aspect_ratio, '2:3')
@@ -139,6 +140,39 @@ function choose(f, format, id) {
   f.config.modelId = id
 }
 
+test('GPT Image omits response_format on the first generation and edit, direct or via a gateway', async t => {
+  const f = fixture(t)
+  for (const [baseUrl, model, size] of [
+    [f.provider.baseUrl, 'gpt-image-2.6-sunburst', '1920x1080'],
+    [f.provider.baseUrl, 'openai/CHATGPT-IMAGE-LATEST-2026-04-21', '1024x1024'],
+    ['https://api.openai.com/v1', 'chatgpt-image-latest', '1024x1024'],
+    ['https://api.openai.com/v1', 'openai/gpt-image-2-2026-04-21', '2560x1440'],
+  ]) {
+    f.provider.baseUrl = baseUrl
+    choose(f, 'openai-images', model)
+    const body = { model, prompt: 'test', n: 1, size, quality: 'high' }
+    const start = f.requests.length
+    await f.run({ size, referenceImages: [image] })
+    await f.run({ size })
+    assert.equal(f.requests.length, start + 2)
+    assert.equal(f.requests[start].url, `${baseUrl}/images/edits`)
+    assert.deepEqual(f.requests[start].body, { ...body, images: [{ image_url: dataUrl }] })
+    assert.equal(f.requests[start + 1].url, `${baseUrl}/images/generations`)
+    assert.deepEqual(f.requests[start + 1].body, body)
+  }
+})
+
+for (const status of [400, 422]) {
+  test(`GPT Image does not retry an omitted response_format on HTTP ${status}`, async t => {
+    const f = fixture(t, () => Response.json({ error: { message: 'Unknown parameter: response_format' } }, { status }))
+    choose(f, 'openai-images', 'gpt-image-2.6-sunburst')
+    await assert.rejects(f.run({ referenceImages: [image] }), { message: `image_generate: provider error (HTTP ${status})` })
+    assert.equal(f.requests.length, 1)
+    assert.equal('response_format' in f.requests[0].body, false)
+    assert.equal(f.writes.length, 0)
+  })
+}
+
 test('custom sizes are suggestions, not a schema enum; snapshots and gateways keep their own limits', async t => {
   const f = fixture(t)
   const { tool, run, requests, provider, config } = f
@@ -149,11 +183,13 @@ test('custom sizes are suggestions, not a schema enum; snapshots and gateways ke
   assert.doesNotMatch(size().description, /3840/)
   await run({ size: ' 1216 × 832 ' })
   assert.equal(requests[0].body.size, '1216x832')
+  assert.equal('response_format' in requests[0].body, false)
   choose(f, 'openai-images', 'openai/gpt-image-2-2026-04-21')
   assert.match(size().description, /3840x2160/)
   config.defaultSize = '4096x4096'
   await run({ referenceImages: [image] })
   assert.equal(requests[1].body.size, '4096x4096')
+  assert.equal('response_format' in requests[1].body, false)
   await run({ size: 'auto', quality: 'auto' })
   assert.equal('size' in requests[2].body, false)
   assert.equal('quality' in requests[2].body, false)

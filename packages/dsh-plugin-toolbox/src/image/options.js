@@ -12,9 +12,10 @@ const normalQuality = ['auto', 'low', 'medium', 'high']
 // configured names, endpoints or free-form model IDs into the system prompt.
 export function imageProfile(format, model, baseUrl = '') {
   const id = model.toLowerCase().split('/').pop().replace(/-\d{4}-\d{2}-\d{2}$/, '')
+  const gptImage = id.startsWith('gpt-image-') || id === 'chatgpt-image-latest'
   const base = { kind: 'pixels', label: 'Images', examples: standard, ratios: [], maxTier: 0, qualities: normalQuality,
-    grid16: false, custom: false, small: false,
-    nativeGpt: /^https:\/\/api\.openai\.com(?::443)?(?:\/|$)/i.test(baseUrl) && /^gpt-image-/.test(id) }
+    grid16: false, custom: false, small: false, gptImage,
+    nativeGpt: gptImage && /^https:\/\/api\.openai\.com(?::443)?(?:\/|$)/i.test(baseUrl) }
   if (format === 'openai-chat-image') return { ...base, kind: 'hint', label: 'Chat' }
   if (format === 'xai-images') {
     return { ...base, kind: 'grok', label: 'xAI', ratios: grok, maxTier: 2, examples: [...standard, ...wide] }

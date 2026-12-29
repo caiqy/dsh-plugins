@@ -4,6 +4,10 @@
 
 ## 当前功能
 
+### 0.8.1 升级说明
+
+修复通过兼容网关使用 GPT Image 生成或编辑图片时，首次请求因 `response_format` 参数被拒绝而返回 HTTP 400 的问题。无需修改供应商配置。
+
 ### 0.8.0 升级说明
 
 生图和编辑可自定义 `size`。工具声明和设置页会根据当前模型推荐尺寸；仅支持分档的接口会显示实际请求的比例和分辨率。升级后请核对默认尺寸是否适用于当前模型，详见[生图与编辑](#5-生图与编辑)。
@@ -108,7 +112,7 @@ await tools.image_generate({ prompt: '海边日落，全景摄影', size: '3840x
 | API 格式与模型 | `size` 的处理方式 |
 | --- | --- |
 | [OpenAI Images：GPT Image 2、2.5/2.6 Sunburst 和 Flare](https://developers.openai.com/api/reference/resources/images/methods/generate.md) | 生成 `/images/generations` 和[编辑](https://developers.openai.com/api/reference/resources/images/methods/edit.md) `/images/edits` 都按像素提交。直连 `api.openai.com` 时，宽高须为 16 的倍数，最长边 ≤ 3840，长短边比 ≤ 3，总像素 655,360–8,294,400。`3840x2160` 合规，`1920x1080` 不合规，可选 `2560x1440`。2.5/2.6 还可选 `xhigh` 和 `max`。 |
-| OpenAI Images：[旧模型](https://github.com/openai/openai-node/blob/v6.20.0/src/resources/images.ts)与兼容网关 | GPT Image 1 系列建议 `1024x1024`、`1536x1024`、`1024x1536`；DALL·E 2/3 仅保留旧尺寸建议，不代表服务仍可用。网关按像素透传，不因模型别名强制套用官方限制。直连 GPT Image 不发 `response_format`，兼容网关明确拒绝该字段时仅去掉该字段重试一次。 |
+| OpenAI Images：[旧模型](https://github.com/openai/openai-node/blob/v6.20.0/src/resources/images.ts)与兼容网关 | GPT Image 1 系列建议 `1024x1024`、`1536x1024`、`1024x1536`；DALL·E 2/3 仅保留旧尺寸建议，不代表服务仍可用。网关按像素透传，不因模型别名强制套用官方限制。GPT Image（`gpt-image-*`、`chatgpt-image-latest`）无论直连还是经兼容网关，生成和编辑都不发 `response_format`。其他模型仍请求 `b64_json`，若 HTTP 400 或 422 响应提及 `response_format`，仅去掉该字段重试一次。 |
 | [xAI Images](https://docs.grok.com/developers/model-capabilities/images/generation.md) | 生成及编辑使用 `aspect_ratio` 和 `resolution`。按生成指南提供 `1k`、`2k`，不把 4K 降成 2K；[REST 枚举](https://docs.grok.com/developers/rest-api-reference/inference/images.md)另列 `1.5k`，本适配不自动选择它。`high` 沿用 `medium` 映射，自动质量不下发。 |
 | Gemini：[Nano Banana 3](https://docs.cloud.google.com/gemini/platform/models/capabilities/image-generation.md.txt) | `gemini-nano-banana-3` 在 262,144–4,194,304 像素、比例 1:8–8:1 内直接发 `imageSize: "宽x高"`，不同时发 `aspectRatio`。更大请求按比例和档位提交。官方另有 8K；插件保留单图和响应大小限制，最高请求 4K 档。 |
 | Gemini：[其他 Nano Banana 型号](https://firebase.google.com/docs/ai-logic/generate-images-gemini.md) | `:generateContent` 支持参考图。3 Pro Image、3.1 Flash Image、Nano Banana 2.1 支持 `1K/2K/4K`；3.1 Flash Image 和 Flash-Lite Image 可用 `512` 档，Lite 最高 1K。2.5 Flash Image 和未知别名只发比例，按 1K 处理。Gemini 和 Imagen 不发 `quality`。 |
